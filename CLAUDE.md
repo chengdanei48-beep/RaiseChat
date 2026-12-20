@@ -8,6 +8,10 @@ Slack風のワークスペース/チャンネル型リアルタイムチャッ�
 
 要件定義・設計(`docs/`)に基づき、本実装を[実装ロードマップ](docs/roadmap.md)のフェーズに沿って進める。
 
+## 要件外の提案機能の扱い(厳守)
+
+`docs/requirements.md`・`docs/features.md`・`docs/screens.md`・`docs/database.md` に明記されていない機能・仕様を提案したくなった場合、**ユーザーの承認なしに実装してはならない**。[要件外提案管理台帳](docs/proposals.md)に提案内容を記録し、ユーザーに提示して承認を得てから実装する。手順の詳細は `docs/proposals.md` を参照。
+
 ## 技術スタック
 
 Next.js(フロントエンド)+ Node.js/Express + Socket.io(API・リアルタイム通信)+ PostgreSQL(Prisma)+ Vercel/Render。バージョン・選定理由・整合性チェックの詳細は `docs/tech-stack.md` を参照。
