@@ -1,0 +1,30 @@
+{
+  "name": "raisechat",
+  "version": "1.0.0",
+  "description": "Slack風のワークスペース/チャンネル型リアルタイムチャットアプリです。学習目的で、要件定義から設計・実装まで一通り作ります。ワークスペースを作成してチャンネルで話題ごとにやり取りしたり、DMで個別に相談したりできます。メッセージの編集・削除、絵文字リアクション、メンション、スレッド返信、画像・動画の添付、メッセージ検索にも対応します。",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test:e2e": "playwright test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chengdanei48-beep/RaiseChat.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/chengdanei48-beep/RaiseChat/issues"
+  },
+  "homepage": "https://github.com/chengdanei48-beep/RaiseChat#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
+}

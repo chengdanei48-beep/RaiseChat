@@ -1,0 +1,167 @@
+// docs/database.md のテーブル定義どおりに作成する。
+// スキーマを変更したら同じPRで docs/database.md も更新する。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  username     String   @unique @db.VarChar(32)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  displayName  String   @map("display_name") @db.VarChar(50)
+  avatarUrl    String?  @map("avatar_url")
+  status       String?  @db.VarChar(50)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  ownedWorkspaces  Workspace[]        @relation("WorkspaceOwner")
+  workspaceMembers WorkspaceMember[]
+  channelMembers   ChannelMember[]
+  createdChannels  Channel[]          @relation("ChannelCreator")
+  messages         Message[]
+  reactions        Reaction[]
+  mentions         Mention[]          @relation("MentionedUser")
+  invitationsSent  Invitation[]       @relation("InvitedBy")
+
+  @@map("users")
+}
+
+model Workspace {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(100)
+  ownerId   String   @map("owner_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  owner       User              @relation("WorkspaceOwner", fields: [ownerId], references: [id])
+  members     WorkspaceMember[]
+  channels    Channel[]
+  invitations Invitation[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  role        String   @default("member") @db.VarChar(20)
+  joinedAt    DateTime @default(now()) @map("joined_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@map("workspace_members")
+}
+
+model Channel {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  name        String?  @db.VarChar(100)
+  type        String   @db.VarChar(20)
+  createdBy   String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  creator   User            @relation("ChannelCreator", fields: [createdBy], references: [id])
+  members   ChannelMember[]
+  messages  Message[]
+
+  @@map("channels")
+}
+
+model ChannelMember {
+  id          String    @id @default(uuid()) @db.Uuid
+  channelId   String    @map("channel_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  joinedAt    DateTime  @default(now()) @map("joined_at")
+  lastReadAt  DateTime? @map("last_read_at")
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([userId])
+  @@map("channel_members")
+}
+
+model Message {
+  id               String   @id @default(uuid()) @db.Uuid
+  channelId        String   @map("channel_id") @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  parentMessageId  String?  @map("parent_message_id") @db.Uuid
+  content          String
+  isEdited         Boolean  @default(false) @map("is_edited")
+  isDeleted        Boolean  @default(false) @map("is_deleted")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  channel         Channel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user            User         @relation(fields: [userId], references: [id])
+  parentMessage   Message?     @relation("MessageThread", fields: [parentMessageId], references: [id], onDelete: Cascade)
+  replies         Message[]    @relation("MessageThread")
+  attachments     Attachment[]
+  reactions       Reaction[]
+  mentions        Mention[]
+
+  @@index([channelId, createdAt])
+  @@map("messages")
+}
+
+model Attachment {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  url       String
+  fileType  String   @map("file_type") @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@map("attachments")
+}
+
+model Reaction {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  emoji     String   @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@map("reactions")
+}
+
+model Mention {
+  id               String   @id @default(uuid()) @db.Uuid
+  messageId        String   @map("message_id") @db.Uuid
+  mentionedUserId  String   @map("mentioned_user_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  message       Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  mentionedUser User    @relation("MentionedUser", fields: [mentionedUserId], references: [id], onDelete: Cascade)
+
+  @@index([mentionedUserId])
+  @@map("mentions")
+}
+
+model Invitation {
+  id               String   @id @default(uuid()) @db.Uuid
+  workspaceId      String   @map("workspace_id") @db.Uuid
+  invitedBy        String   @map("invited_by") @db.Uuid
+  invitedUsername  String   @map("invited_username") @db.VarChar(32)
+  status           String   @default("pending") @db.VarChar(20)
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  inviter   User      @relation("InvitedBy", fields: [invitedBy], references: [id])
+
+  @@map("invitations")
+}
