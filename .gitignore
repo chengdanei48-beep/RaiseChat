@@ -1,0 +1,29 @@
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Build / dependencies
+node_modules/
+dist/
+build/
+/coverage
+
+# Vercel
+.vercel
+
+# Prisma
+prisma/*.db
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,88 @@
+# CLAUDE.md
+
+このファイルはこのリポジトリで作業する際にClaude Codeが厳守すべきルールを定める。
+
+## プロジェクト
+
+Slack風のワークスペース/チャンネル型リアルタイムチャットアプリ「RaiseChat」(学習用)。ユーザー登録・ワークスペース/チャンネル作成・チャンネル内チャット・DM・スレッド・絵文字リアクション・メンション・メッセージ検索・管理者権限・通知を持つ。全体公開はせず、ワークスペース単位の登録制で利用する。仕様の正は `docs/`(要件定義書 `docs/requirements.md`、機能要件 `docs/features.md`、画面設計 `docs/screens.md`、データベース設計 `docs/database.md`、技術スタック `docs/tech-stack.md`)。実装が docs と食い違う場合は docs を正として直す(docs に無い実在機能は docs へ追記)。
+
+要件定義・設計(`docs/`)に基づき、本実装を[実装ロードマップ](docs/roadmap.md)のフェーズに沿って進める。
+
+## 技術スタック
+
+Next.js(フロントエンド)+ Node.js/Express + Socket.io(API・リアルタイム通信)+ PostgreSQL(Prisma)+ Vercel/Render。バージョン・選定理由・整合性チェックの詳細は `docs/tech-stack.md` を参照。
+
+- 認証はSupabase等の外部サービスに頼らず自前実装する(bcryptでパスワードハッシュ化、JWTでセッション管理)。生パスワード・JWTシークレットをログや応答に含めない。
+- リアルタイム配信はSocket.io経由で行い、クライアントから直接DBを操作しない(すべてExpress API / Socket.ioサーバー経由)。
+- テーブル定義は `docs/database.md` を正とする。Prismaスキーマ・マイグレーションを変更したら同じPRでdocsも更新する。
+- 認可チェック(チャンネルメンバーか、ワークスペースオーナーか等)は `docs/database.md`「認可方針」の通りAPI側ミドルウェアで行う。クライアント側のUI非表示だけに頼らない。
+
+## 開発環境のセットアップ(実装開始時)
+
+1. Next.jsプロジェクト(フロントエンド)とExpress + Socket.ioプロジェクト(APIサーバー)を作成し、両方の `package.json` の `engines.node` を `>=22` に設定する(`docs/tech-stack.md` 参照)。
+2. PostgreSQL(Neon等の無料枠)を用意し、接続文字列を `.env.local` に設定する(`.env.local` はコミットしない。雛形として `.env.example` を用意する)。
+3. Prismaを導入し、`docs/database.md` のテーブル定義どおりにスキーマ・マイグレーションを作成する。
+4. Cloudinaryのアカウントを作成し、APIキーをサーバー側の環境変数として設定する(ファイル添付機能用)。
+
+## 開発フロー(厳守)
+
+### 1. 作業開始前に必ずGitHub Issueを作成する
+
+機能追加・修正に着手する前に、`gh issue create` で目的・背景・完了条件を明記したIssueを起票する。Issue番号は以降のブランチ名・PRで参照する。
+
+### 2. Issueごとに専用ブランチを作成する
+
+mainから直接作業しない。必ずIssueに対応する専用ブランチを作成してから作業する。
+
+命名規則: `種別/issue番号-概要`
+
+- 種別: `feature`, `fix`, `chore`, `docs` など
+- 例: `feature/3-channel-chat`, `fix/5-dm-duplicate`
+
+### 3. mainへの直接pushは禁止。必ずPR経由でマージする
+
+`git push origin main` のような直接pushは行わない。
+
+作業完了後は `gh pr create` でPRを作成しマージする。PR本文にはIssue番号への参照(例: `Closes #3`)を含める。
+
+## 品質レビュー
+
+PRを出す前や、全体を点検するときは、スキル `quality-review`(`.claude/skills/quality-review/SKILL.md`)のチェックリストに沿って確認する。**変更した範囲ごとに、PR を出す前に必ず実施する。** 結果は PR 本文に書く。
+
+`npm run lint` / `npm run typecheck` / `npm run build` / `npm run test`(Vitest)が通ること(フロントエンド・APIサーバーの両方)。E2Eテスト(Playwright)は主要なユースケース・リアルタイム配信に関わる変更時に実行する。JWTシークレット・DB接続文字列・Cloudinary APIキー・`.env.local` を表示・コミット・送信しない。
+
+## 動作確認でのサーバー起動(厳守)
+
+動作確認のためにサーバーを起動するときは、必ずアプリの既定ポートで起動する。ポートが競合しても、別のポートに逃げてはならない。
+
+### 既定ポート
+
+| 対象 | ポート | 定義箇所 |
+|---|---|---|
+| フロントエンド(Next.js開発サーバー) | 3000 | Next.jsの既定値(`next dev`) |
+| APIサーバー(Express + Socket.io) | 4000 | 本プロジェクトで固定(`.env.local`の`PORT`) |
+
+PostgreSQLはクラウド上の無料枠(Neon等)を使うため、ローカルにDBコンテナを立てる必要はない(ローカルDBを使う場合は `docs/tech-stack.md` に手順を追記する)。
+
+### ルール
+
+1. サーバーを起動する前に、既定ポート(3000・4000)が使われていないか確認する。
+2. **使われていた場合は、必ずそのポートを使っているプロセスを停止してから、既定ポートで起動する。** 別ポートでの起動は禁止する。
+3. 同じアプリのサーバーがすでに既定ポートで動いている場合も、最新のコードを反映するため、停止して起動し直す。
+4. 停止したプロセス(PID・コマンドライン)は、作業報告でユーザーに伝える。
+5. 起動後は、両方のポートで応答することを確認する(例: `http://localhost:3000/`、`http://localhost:4000/health`等)。
+
+### ポートを使っているプロセスの停止(PowerShell)
+
+```powershell
+foreach ($port in 3000, 4000) {
+  $pids = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+          Select-Object -ExpandProperty OwningProcess -Unique
+  foreach ($p in $pids) {
+    Get-CimInstance Win32_Process -Filter "ProcessId=$p" | Select-Object ProcessId, Name, CommandLine  # 報告用に控える
+    Stop-Process -Id $p -Force
+  }
+}
+```
+
+停止後、ポートが解放されたこと(`Get-NetTCPConnection -LocalPort $port -State Listen` が何も返さないこと)を確認してから起動する。
