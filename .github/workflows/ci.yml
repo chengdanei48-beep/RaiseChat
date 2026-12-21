@@ -83,7 +83,6 @@ jobs:
     env:
       DATABASE_URL: postgresql://raisechat:raisechat@localhost:5432/raisechat_test
       JWT_SECRET: ci-test-secret
-      PORT: "4000"
       WEB_ORIGIN: http://localhost:3000
       NEXT_PUBLIC_API_URL: http://localhost:4000
     steps:
