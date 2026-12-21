@@ -4,7 +4,7 @@
 
 ## プロジェクト
 
-Slack風のワークスペース/チャンネル型リアルタイムチャットアプリ「RaiseChat」(学習用)。ユーザー登録・ワークスペース/チャンネル作成・チャンネル内チャット・DM・スレッド・絵文字リアクション・メンション・メッセージ検索・管理者権限・通知を持つ。全体公開はせず、ワークスペース単位の登録制で利用する。仕様の正は `docs/`(要件定義書 `docs/requirements.md`、機能要件 `docs/features.md`、画面設計 `docs/screens.md`、データベース設計 `docs/database.md`、技術スタック `docs/tech-stack.md`)。実装が docs と食い違う場合は docs を正として直す(docs に無い実在機能は docs へ追記)。
+Slack風のワークスペース/チャンネル型リアルタイムチャットアプリ「RaiseChat」(学習用)。ユーザー登録・ワークスペース/チャンネル作成・チャンネル内チャット・DM・スレッド・絵文字リアクション・メンション・メッセージ検索・管理者権限・通知を持つ。全体公開はせず、ワークスペース単位の登録制で利用する。仕様の正は `docs/`(要件定義書 `docs/requirements.md`、機能要件 `docs/features.md`、画面設計 `docs/screens.md`、データベース設計 `docs/database.md`、技術スタック `docs/tech-stack.md`、API・Socket.io仕様 `docs/api.md`)。実装が docs と食い違う場合は docs を正として直す(docs に無い実在機能は docs へ追記)。
 
 要件定義・設計(`docs/`)に基づき、本実装を[実装ロードマップ](docs/roadmap.md)のフェーズに沿って進める。
 
@@ -82,7 +82,7 @@ PostgreSQLはクラウド上の無料枠(Neon等)を使うため、ローカル�
 3. 同じアプリのサーバーがすでに既定ポートで動いている場合も、最新のコードを反映するため、停止して起動し直す。
 4. 停止したプロセス(PID・コマンドライン)は、作業報告でユーザーに伝える。
 5. 起動後は、両方のポートで応答することを確認する(例: `http://localhost:3000/`、`http://localhost:4000/health`等)。
-6. `npm run dev`(`tsx watch`等、終了しない常駐コマンド)をBashツールでフォアグラウンド実行しない。ツールのタイムアウト等で最上位プロセスだけが終了させられても、Windowsでは `bash → cmd.exe → node` のような多段の子プロセスに終了シグナルが伝播せず、孫プロセスがポートを掴んだまま孤児化して残ることがある(実際にこれが原因でポート4000の残留が繰り返し発生した)。動作確認でサーバーを立てる場合は、Playwrightの`webServer`設定に任せるか、`run_in_background`で起動し作業終了時に明示的に(下記のツリーキルで)停止する。
+6. `npm run dev`(`tsx watch`等、終了しない常駐コマンド)を、Bash・PowerShellいずれのツールでもフォアグラウンド実行しない。ツールのタイムアウト等で最上位プロセスだけが終了させられても、Windowsでは `bash`や`npm.cmd`が経由する `cmd.exe → node` のような多段の子プロセスに終了シグナルが伝播せず、孫プロセスがポートを掴んだまま孤児化して残ることがある(実際にこれが原因でポート4000の残留が繰り返し発生した)。動作確認でサーバーを立てる場合は、Playwrightの`webServer`設定に任せるか、`run_in_background`で起動し作業終了時に明示的に(下記のツリーキルで)停止する。
 
 ### ポートを使っているプロセスの停止(PowerShell)
 
@@ -94,7 +94,7 @@ foreach ($port in 3000, 4000) {
           Select-Object -ExpandProperty OwningProcess -Unique
   foreach ($p in $pids) {
     Get-CimInstance Win32_Process -Filter "ProcessId=$p" | Select-Object ProcessId, Name, CommandLine  # 報告用に控える
-    taskkill /PID $p /T /F
+    taskkill /PID $p /T /F 2>$null
   }
 }
 ```
