@@ -44,7 +44,10 @@ export function isValidAvatarUrl(avatarUrl: unknown): avatarUrl is string {
   return avatarUrl.length <= 2048 && URL_PATTERN.test(avatarUrl);
 }
 
+// フロントエンドの固定リアクション集合(ChannelChat.tsxのREACTION_EMOJIS)と合わせる
+export const ALLOWED_REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉"] as const;
+
 export function isValidEmoji(emoji: unknown): emoji is string {
   if (typeof emoji !== "string") return false;
-  return emoji.length >= 1 && emoji.length <= 20;
+  return (ALLOWED_REACTION_EMOJIS as readonly string[]).includes(emoji);
 }

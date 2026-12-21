@@ -7,6 +7,7 @@ import {
   deleteMessage,
   editMessage,
   fetchMessages,
+  sendMessage,
   toggleReaction,
   type Channel,
   type Message,
@@ -154,28 +155,40 @@ export default function ChannelChat({
   const [error, setError] = useState<string | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const pendingContentRef = useRef<string | null>(null);
+  const latestCreatedAtRef = useRef<string | null>(null);
+
+  function mergeIntoMessages(incoming: Message[]) {
+    setMessages((prev) => {
+      const next = mergeMessages(prev, incoming);
+      latestCreatedAtRef.current = next.length > 0 ? next[next.length - 1].createdAt : null;
+      return next;
+    });
+  }
 
   useEffect(() => {
     const socket = createSocket(token);
     socketRef.current = socket;
 
-    // 初回接続時だけでなく再接続時にも、取りこぼした可能性のあるメッセージを
-    // 取り直してマージする(F-004の代替フロー: 再接続時の未取得分取得)
+    // 初回接続時は最新limit件を取得する。再接続時は、直近の表示分(編集・削除・
+    // リアクションの反映漏れがないよう最新limit件を再取得)に加えて、クライアントが
+    // 保持する最新メッセージ以降(after)も取得し、limit件を超えて取りこぼした新着分も補う
+    // (F-004の代替フロー: 再接続時の未取得分取得)
     socket.on("connect", () => {
       socket.emit("channel:join", { channelId: channel.id });
-      fetchMessages(token, channel.id)
-        .then((history) => setMessages((prev) => mergeMessages(prev, history)))
+      const after = latestCreatedAtRef.current ?? undefined;
+      Promise.all([fetchMessages(token, channel.id), after ? fetchMessages(token, channel.id, { after }) : []])
+        .then(([latest, afterLatest]) => mergeIntoMessages([...latest, ...afterLatest]))
         .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
     });
 
     socket.on("message:new", ({ message }: { message: Message }) => {
       if (message.channelId !== channel.id) return;
-      setMessages((prev) => mergeMessages(prev, [message]));
+      mergeIntoMessages([message]);
     });
 
     socket.on("message:update", ({ message }: { message: Message }) => {
       if (message.channelId !== channel.id) return;
-      setMessages((prev) => mergeMessages(prev, [message]));
+      mergeIntoMessages([message]);
     });
 
     socket.on("reaction:add", ({ messageId, reactions }: { messageId: string; reactions: Reaction[] }) => {
@@ -196,17 +209,31 @@ export default function ChannelChat({
     };
   }, [token, channel.id]);
 
-  function handleSend(e: React.FormEvent) {
+  async function handleSend(e: React.FormEvent) {
     e.preventDefault();
     const content = input.trim();
     if (!content) return;
-    pendingContentRef.current = content;
-    socketRef.current?.emit("message:send", { channelId: channel.id, content });
     setInput("");
+
+    // Socket.ioが未接続の場合はREST送信にフォールバックする
+    // (切断中もメッセージを送信できるようにするため)
+    if (!socketRef.current?.connected) {
+      try {
+        const message = await sendMessage(token, channel.id, content);
+        mergeIntoMessages([message]);
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "送信に失敗しました");
+        setInput(content);
+      }
+      return;
+    }
+
+    pendingContentRef.current = content;
+    socketRef.current.emit("message:send", { channelId: channel.id, content });
   }
 
   function handleUpdated(message: Message) {
-    setMessages((prev) => mergeMessages(prev, [message]));
+    mergeIntoMessages([message]);
   }
 
   function handleReacted(messageId: string, reactions: Reaction[]) {

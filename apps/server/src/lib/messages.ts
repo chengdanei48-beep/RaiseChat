@@ -45,7 +45,7 @@ export function serializeMessage(message: MessageWithUser): SerializedMessage {
     userId: message.userId,
     username: message.user.username,
     displayName: message.user.displayName,
-    content: message.content,
+    content: message.isDeleted ? "" : message.content,
     isEdited: message.isEdited,
     isDeleted: message.isDeleted,
     createdAt: message.createdAt.toISOString(),
@@ -55,8 +55,18 @@ export function serializeMessage(message: MessageWithUser): SerializedMessage {
 
 export async function fetchMessages(
   channelId: string,
-  options: { before?: Date; limit: number },
+  options: { before?: Date; after?: Date; limit: number },
 ): Promise<SerializedMessage[]> {
+  if (options.after) {
+    const messages = await prisma.message.findMany({
+      where: { channelId, createdAt: { gt: options.after } },
+      orderBy: { createdAt: "asc" },
+      take: options.limit,
+      ...messageWithUser,
+    });
+    return messages.map(serializeMessage);
+  }
+
   const messages = await prisma.message.findMany({
     where: {
       channelId,
