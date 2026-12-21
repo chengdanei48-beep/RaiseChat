@@ -31,6 +31,23 @@ jobs:
     defaults:
       run:
         working-directory: apps/server
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: raisechat
+          POSTGRES_PASSWORD: raisechat
+          POSTGRES_DB: raisechat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U raisechat"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://raisechat:raisechat@localhost:5432/raisechat_test
+      JWT_SECRET: ci-test-secret
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,14 +56,12 @@ jobs:
           cache: npm
           cache-dependency-path: apps/server/package-lock.json
       - run: npm ci
-      - run: npx prisma generate
+      - run: npx prisma migrate deploy
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
 
-  # Phase 1でDB接続を伴うE2Eテストを追加する際は、ここにpostgresサービスコンテナと
-  # `prisma migrate deploy` を追加する(docs/roadmap.md Phase 0/1参照)。
   e2e:
     name: E2E (Playwright)
     runs-on: ubuntu-latest
