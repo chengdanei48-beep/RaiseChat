@@ -1,0 +1,153 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import request from "supertest";
+import { Server } from "socket.io";
+import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "./app.js";
+import { prisma } from "./lib/prisma.js";
+import { setIo } from "./lib/socket.js";
+import { registerSocketHandlers } from "./socket.js";
+
+const app = createApp();
+const httpServer = createServer(app);
+const io = new Server(httpServer);
+setIo(io);
+registerSocketHandlers(io);
+
+const createdUsernames: string[] = [];
+const createdWorkspaceIds: string[] = [];
+const clients: ClientSocket[] = [];
+let baseUrl: string;
+
+function uniqueUsername() {
+  const username = `test_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  createdUsernames.push(username);
+  return username;
+}
+
+async function registerAndLogin() {
+  const username = uniqueUsername();
+  await request(app).post("/api/auth/register").send({ username, password: "password123" });
+  const res = await request(app)
+    .post("/api/auth/login")
+    .send({ username, password: "password123" });
+  return { token: res.body.token as string, userId: res.body.user.id as string };
+}
+
+async function createWorkspaceWithChannel(token: string) {
+  const wsRes = await request(app)
+    .post("/api/workspaces")
+    .set("Authorization", `Bearer ${token}`)
+    .send({ name: `ws_${randomUUID().slice(0, 8)}` });
+  createdWorkspaceIds.push(wsRes.body.workspace.id);
+
+  const chRes = await request(app)
+    .post(`/api/workspaces/${wsRes.body.workspace.id}/channels`)
+    .set("Authorization", `Bearer ${token}`)
+    .send({ name: "general", type: "public" });
+
+  return { channelId: chRes.body.channel.id as string };
+}
+
+function connectClient(token: string): ClientSocket {
+  const client = ioClient(baseUrl, { auth: { token }, transports: ["websocket"] });
+  clients.push(client);
+  return client;
+}
+
+function waitForConnect(client: ClientSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    client.once("connect", () => resolve());
+    client.once("connect_error", (err) => reject(err));
+  });
+}
+
+beforeAll(async () => {
+  await new Promise<void>((resolve) => httpServer.listen(0, resolve));
+  const { port } = httpServer.address() as AddressInfo;
+  baseUrl = `http://localhost:${port}`;
+});
+
+afterEach(() => {
+  for (const client of clients.splice(0)) {
+    client.disconnect();
+  }
+});
+
+afterAll(async () => {
+  io.close();
+  await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  await prisma.workspace.deleteMany({ where: { id: { in: createdWorkspaceIds } } });
+  await prisma.user.deleteMany({ where: { username: { in: createdUsernames } } });
+  await prisma.$disconnect();
+});
+
+describe("Socket.io認証", () => {
+  it("トークンがない場合は接続を拒否される", async () => {
+    const client = ioClient(baseUrl, { transports: ["websocket"] });
+    clients.push(client);
+    await expect(waitForConnect(client)).rejects.toBeTruthy();
+  });
+
+  it("有効なトークンで接続できる", async () => {
+    const { token } = await registerAndLogin();
+    const client = connectClient(token);
+    await expect(waitForConnect(client)).resolves.toBeUndefined();
+  });
+});
+
+describe("message:send / message:new", () => {
+  it("送信したメッセージがDBに保存され、同じチャンネルの参加者に配信される", async () => {
+    const { token: senderToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(senderToken);
+    const { token: receiverToken, userId: receiverUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: {
+        workspaceId: (await prisma.channel.findUniqueOrThrow({ where: { id: channelId } }))
+          .workspaceId,
+        userId: receiverUserId,
+        role: "member",
+      },
+    });
+
+    const sender = connectClient(senderToken);
+    const receiver = connectClient(receiverToken);
+    await Promise.all([waitForConnect(sender), waitForConnect(receiver)]);
+
+    receiver.emit("channel:join", { channelId });
+    sender.emit("channel:join", { channelId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const received = new Promise<{ message: { content: string } }>((resolve) => {
+      receiver.once("message:new", resolve);
+    });
+
+    sender.emit("message:send", { channelId, content: "リアルタイム配信テスト" });
+
+    const payload = await received;
+    expect(payload.message.content).toBe("リアルタイム配信テスト");
+
+    const saved = await prisma.message.findFirst({ where: { channelId, content: "リアルタイム配信テスト" } });
+    expect(saved).not.toBeNull();
+  });
+
+  it("チャンネルにアクセスできない場合はerrorイベントが届く", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(ownerToken);
+    const { token: outsiderToken } = await registerAndLogin();
+
+    const outsider = connectClient(outsiderToken);
+    await waitForConnect(outsider);
+
+    const errorPayload = new Promise<{ code: string }>((resolve) => {
+      outsider.once("error", resolve);
+    });
+
+    outsider.emit("message:send", { channelId, content: "部外者" });
+
+    const payload = await errorPayload;
+    expect(payload.code).toBe("FORBIDDEN");
+  });
+});

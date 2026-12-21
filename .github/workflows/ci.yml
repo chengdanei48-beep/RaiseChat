@@ -66,6 +66,25 @@ jobs:
     name: E2E (Playwright)
     runs-on: ubuntu-latest
     needs: [web, server]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: raisechat
+          POSTGRES_PASSWORD: raisechat
+          POSTGRES_DB: raisechat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U raisechat"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://raisechat:raisechat@localhost:5432/raisechat_test
+      JWT_SECRET: ci-test-secret
+      WEB_ORIGIN: http://localhost:3000
+      NEXT_PUBLIC_API_URL: http://localhost:4000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -76,5 +95,7 @@ jobs:
       - run: npm ci --prefix apps/web
       - run: npm ci --prefix apps/server
       - run: npm run prisma:generate --prefix apps/server
+      - run: npx prisma migrate deploy
+        working-directory: apps/server
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

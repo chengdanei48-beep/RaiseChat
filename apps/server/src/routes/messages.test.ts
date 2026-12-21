@@ -1,0 +1,147 @@
+import { randomUUID } from "node:crypto";
+import request from "supertest";
+import { afterAll, describe, expect, it } from "vitest";
+import { createApp } from "../app.js";
+import { prisma } from "../lib/prisma.js";
+
+const app = createApp();
+const createdUsernames: string[] = [];
+const createdWorkspaceIds: string[] = [];
+
+function uniqueUsername() {
+  const username = `test_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  createdUsernames.push(username);
+  return username;
+}
+
+async function registerAndLogin() {
+  const username = uniqueUsername();
+  await request(app).post("/api/auth/register").send({ username, password: "password123" });
+  const res = await request(app)
+    .post("/api/auth/login")
+    .send({ username, password: "password123" });
+  return { token: res.body.token as string, userId: res.body.user.id as string, username };
+}
+
+async function createWorkspaceWithChannel(token: string) {
+  const wsRes = await request(app)
+    .post("/api/workspaces")
+    .set("Authorization", `Bearer ${token}`)
+    .send({ name: `ws_${randomUUID().slice(0, 8)}` });
+  createdWorkspaceIds.push(wsRes.body.workspace.id);
+
+  const chRes = await request(app)
+    .post(`/api/workspaces/${wsRes.body.workspace.id}/channels`)
+    .set("Authorization", `Bearer ${token}`)
+    .send({ name: "general", type: "public" });
+
+  return { workspaceId: wsRes.body.workspace.id, channelId: chRes.body.channel.id as string };
+}
+
+afterAll(async () => {
+  await prisma.workspace.deleteMany({ where: { id: { in: createdWorkspaceIds } } });
+  await prisma.user.deleteMany({ where: { username: { in: createdUsernames } } });
+  await prisma.$disconnect();
+});
+
+describe("POST /api/channels/:channelId/messages", () => {
+  it("メッセージを送信してDBに保存できる", async () => {
+    const { token, userId } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "こんにちは" });
+
+    expect(res.status).toBe(201);
+    expect(res.body.message).toMatchObject({ channelId, userId, content: "こんにちは" });
+
+    const saved = await prisma.message.findUnique({ where: { id: res.body.message.id } });
+    expect(saved?.content).toBe("こんにちは");
+  });
+
+  it("本文が空の場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "" });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("ワークスペースのメンバーでない場合は403", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(ownerToken);
+
+    const { token: otherToken } = await registerAndLogin();
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${otherToken}`)
+      .send({ content: "部外者です" });
+
+    expect(res.status).toBe(403);
+  });
+
+  it("存在しないチャンネルの場合は404", async () => {
+    const { token } = await registerAndLogin();
+    const res = await request(app)
+      .post(`/api/channels/${randomUUID()}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "存在しない" });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("未認証の場合は401", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .send({ content: "無認証" });
+
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("GET /api/channels/:channelId/messages", () => {
+  it("送信したメッセージを時系列順に取得できる", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "1件目" });
+    await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "2件目" });
+
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.messages.map((m: { content: string }) => m.content)).toEqual([
+      "1件目",
+      "2件目",
+    ]);
+  });
+
+  it("ワークスペースのメンバーでない場合は403", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(ownerToken);
+
+    const { token: otherToken } = await registerAndLogin();
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${otherToken}`);
+
+    expect(res.status).toBe(403);
+  });
+});

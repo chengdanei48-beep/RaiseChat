@@ -18,8 +18,8 @@
 | 2 | `GET /api/workspaces` | 参加中ワークスペース一覧 | Phase 2で記載 |
 | 2 | `POST /api/workspaces/:workspaceId/channels` | チャンネル作成(パブリック) | Phase 2で記載 |
 | 2 | `GET /api/workspaces/:workspaceId/channels` | チャンネル一覧 | Phase 2で記載 |
-| 3 | `GET /api/channels/:channelId/messages` | メッセージ履歴取得 | Phase 3で記載 |
-| 3 | `POST /api/channels/:channelId/messages` | メッセージ送信 | Phase 3で記載 |
+| 3 | `GET /api/channels/:channelId/messages` | メッセージ履歴取得 | [詳細](#get-apichannelschannelidmessages) |
+| 3 | `POST /api/channels/:channelId/messages` | メッセージ送信 | [詳細](#post-apichannelschannelidmessages) |
 | 4 | `PUT /api/users/me` | プロフィール更新 | Phase 4で記載 |
 | 4 | `POST /api/dm` | DM開始(既存DM再利用) | Phase 4で記載 |
 | 5 | `PUT /api/messages/:id` | メッセージ編集 | Phase 5で記載 |
@@ -37,9 +37,9 @@
 
 | フェーズ | イベント名 | 方向 | 概要 |
 |---|---|---|---|
-| 3 | `channel:join` | client→server | チャンネルルームに参加 |
-| 3 | `message:send` | client→server | メッセージ送信 |
-| 3 | `message:new` | server→client | チャンネル内に新着メッセージを配信 |
+| 3 | `channel:join` | client→server | チャンネルルームに参加([詳細](#socketioイベント詳細)) |
+| 3 | `message:send` | client→server | メッセージ送信([詳細](#socketioイベント詳細)) |
+| 3 | `message:new` | server→client | チャンネル内に新着メッセージを配信([詳細](#socketioイベント詳細)) |
 | 5 | `message:update` | server→client | メッセージ編集・削除をチャンネル内に配信 |
 | 5 | `reaction:add` | server→client | リアクションの追加・削除をチャンネル内に配信 |
 | 9 | `notification:new` | server→client | メンション・未読通知を該当ユーザーに配信 |
@@ -138,3 +138,42 @@
 - 処理: 当該ワークスペースの`type="public"`の全チャンネル、および(将来`private`が増えた際のため)リクエストユーザーが`channel_members`に存在するチャンネルを返す
 - レスポンス(200): `{ "channels": [{ "id": uuid, "workspaceId": uuid, "name": string, "type": string }] }`
 - エラー: `403`(ワークスペースのメンバーでない)
+
+---
+
+## Phase 3: チャンネル内テキストチャット
+
+### バリデーションルール
+
+- メッセージ本文(`content`): 1〜4000文字(前後の空白のみは空文字扱いとし拒否する。`messages.content text`はDB上無制限だが、入力検証として上限を設ける)
+
+### チャンネル認可ミドルウェア
+
+- パスパラメータ`:channelId`を使うエンドポイント、およびSocket.ioの`channel:join`/`message:send`で共通して使う
+- 対象チャンネルが存在しなければ`404`
+- チャンネルが`type="public"`の場合: リクエストユーザーが当該チャンネルの`workspace_members`に存在するかを確認する(`docs/database.md`の通りパブリックチャンネルはワークスペース全メンバーが参加・閲覧できるため)
+- チャンネルが`public`以外(`private`/`dm`、Phase 7以降)の場合: リクエストユーザーが`channel_members`に存在するかを確認する
+- 上記を満たさなければ`403`
+
+### GET /api/channels/:channelId/messages
+
+- 要認証・要チャンネルアクセス
+- クエリ: `before`(省略可、ISO8601タイムスタンプ。指定時はそれより前のメッセージを取得)、`limit`(省略可、デフォルト50、最大100)
+- 処理: `is_deleted=false`のメッセージを`created_at`降順で`limit`件取得し、`created_at`昇順に並べ替えて返す(`before`未指定時は最新`limit`件。再接続時の未取得分取得は、クライアントが保持する最新メッセージ以降を`GET`し直して補う)
+- レスポンス(200): `{ "messages": [{ "id": uuid, "channelId": uuid, "userId": uuid, "username": string, "displayName": string, "content": string, "createdAt": string }] }`
+- エラー: `403`(チャンネルアクセス不可)、`404`(チャンネル不存在)
+
+### POST /api/channels/:channelId/messages
+
+- 要認証・要チャンネルアクセス
+- リクエスト: `{ "content": string }`
+- 処理: メッセージをDBに保存し、Socket.io経由で`message:new`をチャンネルルーム(`channel:<channelId>`)に配信する([F-004](features.md#f-004-チャンネル内テキストチャットリアルタイムmust))。HTTP経由でもSocket.io接続の有無によらず送信できるようにする(Socket.io未接続環境向けのフォールバック)
+- レスポンス(201): `{ "message": { "id": uuid, "channelId": uuid, "userId": uuid, "username": string, "displayName": string, "content": string, "createdAt": string } }`
+- エラー: `400`(本文のバリデーション)、`403`(チャンネルアクセス不可)、`404`(チャンネル不存在)
+
+### Socket.ioイベント詳細
+
+- 接続時の認証: ハンドシェイクの`auth.token`にJWTを渡す。検証に失敗した場合は接続を拒否する
+- `channel:join`(client→server): `{ "channelId": uuid }`。チャンネル認可ミドルウェアと同じチェックを行い、通過すれば`channel:<channelId>`ルームに`socket.join`する。失敗時は`error`イベントで`{ "code": string, "message": string }`を返す
+- `message:send`(client→server): `{ "channelId": uuid, "content": string }`。POST /api/channels/:channelId/messagesと同じ検証・保存処理を行う。失敗時は`error`イベントで`{ "code": string, "message": string }`を送信者にのみ返す
+- `message:new`(server→client): `channel:<channelId>`ルームに対して、保存したメッセージ(`POST`のレスポンスと同じ形式の`message`オブジェクト)をブロードキャストする
