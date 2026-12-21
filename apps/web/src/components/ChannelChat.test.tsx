@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ChannelChat from "./ChannelChat";
@@ -32,6 +32,7 @@ function buildMessage(overrides: Partial<Record<string, unknown>> = {}) {
 const handlers: Record<string, (payload: unknown) => void> = {};
 const emit = vi.fn();
 const disconnect = vi.fn();
+let mockConnected = true;
 
 vi.mock("@/lib/socket", () => ({
   createSocket: () => ({
@@ -40,6 +41,9 @@ vi.mock("@/lib/socket", () => ({
     },
     emit,
     disconnect,
+    get connected() {
+      return mockConnected;
+    },
   }),
 }));
 
@@ -50,6 +54,7 @@ describe("ChannelChat", () => {
     global.fetch = originalFetch;
     vi.clearAllMocks();
     for (const key of Object.keys(handlers)) delete handlers[key];
+    mockConnected = true;
   });
 
   it("履歴を取得して表示する", async () => {
@@ -60,6 +65,32 @@ describe("ChannelChat", () => {
     handlers["connect"]?.(undefined);
 
     expect(await screen.findByText("こんにちは")).toBeInTheDocument();
+  });
+
+  it("再接続時は最新分の再取得に加え、保持している最新メッセージ以降(after)も取得する", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          messages: [buildMessage({ createdAt: "2026-01-01T00:00:00.000Z" })],
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [] }));
+    global.fetch = fetchMock;
+
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    handlers["connect"]?.(undefined);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const afterCallUrl = fetchMock.mock.calls
+      .map((call) => call[0] as string)
+      .find((url) => url.includes("after="));
+    expect(afterCallUrl).toContain(`after=${encodeURIComponent("2026-01-01T00:00:00.000Z")}`);
   });
 
   it("message:newが履歴取得の完了より先に届いても失われない", async () => {
@@ -142,6 +173,45 @@ describe("ChannelChat", () => {
 
     expect(emit).toHaveBeenCalledWith("message:send", { channelId: "c1", content: "送信テスト" });
     expect(input).toHaveValue("");
+  });
+
+  it("Socket.io未接続時はREST送信にフォールバックする", async () => {
+    mockConnected = false;
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(201, { message: buildMessage({ id: "m3", content: "オフライン送信" }) }),
+      );
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+
+    const input = await screen.findByLabelText("メッセージ");
+    await user.type(input, "オフライン送信");
+    await user.click(screen.getByRole("button", { name: "送信" }));
+
+    expect(emit).not.toHaveBeenCalledWith("message:send", expect.anything());
+    expect(await screen.findByText("オフライン送信")).toBeInTheDocument();
+    expect(input).toHaveValue("");
+  });
+
+  it("REST送信フォールバックが失敗した場合は入力内容を復元しエラーを表示する", async () => {
+    mockConnected = false;
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(403, { error: { message: "このチャンネルにアクセスできません" } }),
+      );
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+
+    const input = await screen.findByLabelText("メッセージ");
+    await user.type(input, "失敗する送信");
+    await user.click(screen.getByRole("button", { name: "送信" }));
+
+    expect(await screen.findByText("このチャンネルにアクセスできません")).toBeInTheDocument();
+    expect(input).toHaveValue("失敗する送信");
   });
 
   it("自分のメッセージは編集でき、保存すると更新される", async () => {

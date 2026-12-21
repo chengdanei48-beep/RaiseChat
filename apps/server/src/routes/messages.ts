@@ -14,7 +14,16 @@ const MAX_LIMIT = 100;
 messagesRouter.get("/", async (req: Request<{ channelId: string }>, res) => {
   const channelId = String(req.params.channelId);
 
-  const before = typeof req.query.before === "string" ? new Date(req.query.before) : undefined;
+  const after = typeof req.query.after === "string" ? new Date(req.query.after) : undefined;
+  if (after && Number.isNaN(after.getTime())) {
+    res.status(400).json({ error: { code: "INVALID_INPUT", message: "afterの形式が不正です" } });
+    return;
+  }
+
+  // afterが指定されている場合、beforeは無視する(docs/api.md参照)ため、
+  // beforeの形式チェックもafterが無いときだけ行う
+  const before =
+    !after && typeof req.query.before === "string" ? new Date(req.query.before) : undefined;
   if (before && Number.isNaN(before.getTime())) {
     res.status(400).json({ error: { code: "INVALID_INPUT", message: "beforeの形式が不正です" } });
     return;
@@ -26,7 +35,7 @@ messagesRouter.get("/", async (req: Request<{ channelId: string }>, res) => {
       ? Math.min(rawLimit, MAX_LIMIT)
       : DEFAULT_LIMIT;
 
-  const messages = await fetchMessages(channelId, { before, limit });
+  const messages = await fetchMessages(channelId, { before, after, limit });
   res.status(200).json({ messages });
 });
 

@@ -134,13 +134,16 @@ describe("DELETE /api/messages/:id", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.message.isDeleted).toBe(true);
+    expect(res.body.message.content).toBe("");
 
     const historyRes = await request(app)
       .get(`/api/channels/${channelId}/messages`)
       .set("Authorization", `Bearer ${token}`);
-    expect(
-      historyRes.body.messages.find((m: { id: string }) => m.id === messageId).isDeleted,
-    ).toBe(true);
+    const historyMessage = historyRes.body.messages.find(
+      (m: { id: string }) => m.id === messageId,
+    );
+    expect(historyMessage.isDeleted).toBe(true);
+    expect(historyMessage.content).toBe("");
   });
 
   it("投稿者本人以外は削除できず403", async () => {
@@ -230,6 +233,19 @@ describe("POST /api/messages/:id/reactions", () => {
       .post(`/api/messages/${messageId}/reactions`)
       .set("Authorization", `Bearer ${token}`)
       .send({ emoji: "" });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("許可リストにない絵文字の場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+    const messageId = await postMessage(token, channelId, "本文");
+
+    const res = await request(app)
+      .post(`/api/messages/${messageId}/reactions`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ emoji: "🙃" });
 
     expect(res.status).toBe(400);
   });

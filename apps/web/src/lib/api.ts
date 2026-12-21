@@ -156,12 +156,29 @@ export async function createChannel(
   return channel;
 }
 
-export async function fetchMessages(token: string, channelId: string): Promise<Message[]> {
+export async function fetchMessages(
+  token: string,
+  channelId: string,
+  options: { after?: string } = {},
+): Promise<Message[]> {
+  const query = options.after ? `?after=${encodeURIComponent(options.after)}` : "";
   const { messages } = await request<{ messages: Message[] }>(
-    `/api/channels/${channelId}/messages`,
+    `/api/channels/${channelId}/messages${query}`,
     { token },
   );
   return messages;
+}
+
+export async function sendMessage(
+  token: string,
+  channelId: string,
+  content: string,
+): Promise<Message> {
+  const { message } = await request<{ message: Message }>(
+    `/api/channels/${channelId}/messages`,
+    { method: "POST", body: { content }, token },
+  );
+  return message;
 }
 
 export async function fetchProfile(token: string): Promise<Profile> {

@@ -198,16 +198,19 @@ describe("isValidEmoji", () => {
     expect(isValidEmoji("")).toBe(false);
   });
 
-  it("1文字(下限境界)は有効", () => {
+  it("許可リストに含まれる絵文字は有効", () => {
     expect(isValidEmoji("👍")).toBe(true);
+    expect(isValidEmoji("❤️")).toBe(true);
+    expect(isValidEmoji("😂")).toBe(true);
+    expect(isValidEmoji("🎉")).toBe(true);
   });
 
-  it("20文字(上限境界)は有効", () => {
-    expect(isValidEmoji("a".repeat(20))).toBe(true);
+  it("許可リストにない絵文字は無効", () => {
+    expect(isValidEmoji("🙃")).toBe(false);
   });
 
-  it("21文字(上限+1)は無効", () => {
-    expect(isValidEmoji("a".repeat(21))).toBe(false);
+  it("任意の文字列は無効", () => {
+    expect(isValidEmoji("a".repeat(20))).toBe(false);
   });
 
   it("文字列以外は無効", () => {

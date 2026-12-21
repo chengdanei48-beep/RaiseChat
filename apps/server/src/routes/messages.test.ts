@@ -144,4 +144,62 @@ describe("GET /api/channels/:channelId/messages", () => {
 
     expect(res.status).toBe(403);
   });
+
+  it("afterを指定すると、それより後のメッセージだけを時系列順に取得できる(再接続時の取りこぼし補完)", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const first = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "1件目" });
+    await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "2件目" });
+    await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "3件目" });
+
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages`)
+      .query({ after: first.body.message.createdAt })
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.messages.map((m: { content: string }) => m.content)).toEqual([
+      "2件目",
+      "3件目",
+    ]);
+  });
+
+  it("afterを指定している場合、beforeの形式が不正でも無視されて200になる", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const first = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "1件目" });
+
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages`)
+      .query({ after: first.body.message.createdAt, before: "not-a-date" })
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+  });
+
+  it("afterの形式が不正な場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages`)
+      .query({ after: "not-a-date" })
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(400);
+  });
 });

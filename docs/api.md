@@ -161,16 +161,16 @@
 ### GET /api/channels/:channelId/messages
 
 - 要認証・要チャンネルアクセス
-- クエリ: `before`(省略可、ISO8601タイムスタンプ。指定時はそれより前のメッセージを取得)、`limit`(省略可、デフォルト50、最大100)
-- 処理: `created_at`降順で`limit`件取得し、`created_at`昇順に並べ替えて返す(`before`未指定時は最新`limit`件。再接続時の未取得分取得は、クライアントが保持する最新メッセージ以降を`GET`し直して補う)。`is_deleted=true`のメッセージも含めて返す(Phase 5で「削除済み」をクライアント側で表示するため)
+- クエリ: `before`(省略可、ISO8601タイムスタンプ。指定時はそれより前のメッセージを取得)、`after`(省略可、ISO8601タイムスタンプ。指定時はそれより後のメッセージを取得。再接続時にクライアントが保持する最新メッセージ以降の取りこぼし分だけを補うために使う。`before`と同時指定時は`before`を無視する)、`limit`(省略可、デフォルト50、最大100)
+- 処理: `after`指定時は`created_at`昇順で`limit`件、それ以外は`created_at`降順で`limit`件取得し`created_at`昇順に並べ替えて返す(`before`/`after`未指定時は最新`limit`件)。`is_deleted=true`のメッセージも含めて返す(Phase 5で「削除済み」をクライアント側で表示するため)。ただし`is_deleted=true`のメッセージは`content`を空文字で返す(DB上の本文はそのまま保持し、APIレスポンスでのみ伏せる)
 - レスポンス(200): `{ "messages": [Messageオブジェクト, ...] }`(Messageオブジェクトの形式は[「Messageオブジェクトの形式」](#messageオブジェクトの形式-phase-5)参照)
-- エラー: `403`(チャンネルアクセス不可)、`404`(チャンネル不存在)
+- エラー: `400`(before/afterの形式不正)、`403`(チャンネルアクセス不可)、`404`(チャンネル不存在)
 
 ### POST /api/channels/:channelId/messages
 
 - 要認証・要チャンネルアクセス
 - リクエスト: `{ "content": string }`
-- 処理: メッセージをDBに保存し、Socket.io経由で`message:new`をチャンネルルーム(`channel:<channelId>`)に配信する([F-004](features.md#f-004-チャンネル内テキストチャットリアルタイムmust))。HTTP経由でもSocket.io接続の有無によらず送信できるようにする(Socket.io未接続環境向けのフォールバック)
+- 処理: メッセージをDBに保存し、Socket.io経由で`message:new`をチャンネルルーム(`channel:<channelId>`)に配信する([F-004](features.md#f-004-チャンネル内テキストチャットリアルタイムmust))。HTTP経由でもSocket.io接続の有無によらず送信できるようにする(Socket.io未接続環境向けのフォールバック。クライアントはSocket.io未接続を検知した場合、`message:send`の代わりにこのエンドポイントを使って送信する)
 - レスポンス(201): `{ "message": Messageオブジェクト }`
 - エラー: `400`(本文のバリデーション)、`403`(チャンネルアクセス不可)、`404`(チャンネル不存在)
 
@@ -260,12 +260,12 @@ Phase 3で定義した形式にフィールドを追加する。`GET/POST /api/c
 }
 ```
 
-- `isDeleted=true`の場合もAPI上は`content`を返す(DBは論理削除のみで本文を消さない)。クライアント側で`isDeleted`を見て「このメッセージは削除されました」のような表示に差し替える([F-007](features.md#f-007-メッセージ編集削除should)の代替フロー)
+- `isDeleted=true`の場合、DBは論理削除のみで本文を消さないが、APIレスポンス上の`content`は空文字で返す(本文の不要な露出を避けるため)。クライアント側で`isDeleted`を見て「このメッセージは削除されました」のような表示に差し替える([F-007](features.md#f-007-メッセージ編集削除should)の代替フロー)
 - `reactions`は絵文字ごとにリアクションしたユーザーIDをまとめたもの。件数は`userIds.length`、自分がリアクション済みかは`userIds.includes(自分のuserId)`でクライアント側が判定する
 
 ### バリデーションルール(Phase 5)
 
-- `emoji`: 1〜20文字(`reactions.emoji varchar(20)`)
+- `emoji`: フロントエンドが提供する固定のリアクション集合(👍/❤️/😂/🎉)のいずれかであること。この集合以外は`400`
 
 ### メッセージ操作共通の認可
 
