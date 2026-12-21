@@ -19,6 +19,7 @@
 | ORM | [Prisma](https://www.prisma.io/) | 6系 | スキーマ定義・マイグレーション・型安全なクエリをまとめて扱える |
 | 認証 | 自前実装([bcrypt](https://www.npmjs.com/package/bcrypt) + [jsonwebtoken](https://www.npmjs.com/package/jsonwebtoken)) | - | 要件が「ユーザーID+パスワード、メール認証不要」のため、外部Authサービスより自前実装の方が要件に素直に合い、学習効果も高い。パスワードはbcryptでハッシュ化、認証状態はJWTで管理する |
 | ファイルストレージ | [Cloudinary](https://cloudinary.com/) | - | 無料枠あり。画像・動画([F-015](features.md#f-015-画像動画ファイルの添付could))のアップロード・配信APIがシンプル |
+| マークダウンレンダリング | [react-markdown](https://github.com/remarkjs/react-markdown) | 10系 | メッセージ本文のマークダウン記法([F-014](features.md#f-014-マークダウン記法対応could))をReact要素としてレンダリングする。`dangerouslySetInnerHTML`を使わず、既定で生HTMLを解釈しないためXSSのリスクが低い |
 | ホスティング(フロントエンド) | [Vercel](https://vercel.com/) | - | Next.jsとの統合が強く無料プランで完結 |
 | ホスティング(APIサーバー) | [Render](https://render.com/)等のNode.js常駐サーバーの無料枠 | - | Socket.ioはWebSocketの常時接続が必要なため、サーバーレスのVercelではなく常駐サーバーが動く無料ホスティングに分離する(詳細はリスク#2、[要件定義書](requirements.md)11章参照) |
 | 単体テスト | [Vitest](https://vitest.dev/) + [React Testing Library](https://testing-library.com/) | - | CookShareと同じ構成。高速でNext.js公式が推奨 |

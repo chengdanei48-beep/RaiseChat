@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import type { Socket } from "socket.io-client";
 import {
   ApiError,
   deleteMessage,
   editMessage,
   fetchMessages,
+  fetchReplies,
   sendMessage,
+  sendReply,
   toggleReaction,
   type Channel,
   type Message,
@@ -16,6 +19,10 @@ import {
 import { createSocket } from "@/lib/socket";
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉"];
+
+// インラインの投稿一覧内で段落タグによる余計な改行が入らないよう、
+// react-markdownの既定の<p>をspanに差し替える(太字・箇条書き・コードブロック等はそのまま)
+const MARKDOWN_COMPONENTS = { p: "span" } as const;
 
 function mergeMessages(base: Message[], incoming: Message[]): Message[] {
   const byId = new Map(base.map((m) => [m.id, m]));
@@ -30,6 +37,7 @@ function MessageItem({
   onUpdated,
   onReacted,
   onError,
+  onOpenThread,
 }: {
   message: Message;
   token: string;
@@ -37,6 +45,7 @@ function MessageItem({
   onUpdated: (message: Message) => void;
   onReacted: (messageId: string, reactions: Reaction[]) => void;
   onError: (message: string) => void;
+  onOpenThread?: (message: Message) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
@@ -102,7 +111,7 @@ function MessageItem({
         </form>
       ) : (
         <>
-          <span>{message.content}</span>
+          <ReactMarkdown components={MARKDOWN_COMPONENTS}>{message.content}</ReactMarkdown>
           {message.isEdited && <em> (編集済み)</em>}
         </>
       )}
@@ -137,6 +146,12 @@ function MessageItem({
           );
         })}
       </div>
+      {onOpenThread && (
+        <div>
+          <button onClick={() => onOpenThread(message)}>スレッドで返信</button>
+          {message.replyCount > 0 && <span> 返信{message.replyCount}件</span>}
+        </div>
+      )}
     </li>
   );
 }
@@ -153,9 +168,18 @@ export default function ChannelChat({
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [threadParentMessage, setThreadParentMessage] = useState<Message | null>(null);
+  const [threadReplies, setThreadReplies] = useState<Message[]>([]);
+  const [threadInput, setThreadInput] = useState("");
   const socketRef = useRef<Socket | null>(null);
   const pendingContentRef = useRef<string | null>(null);
+  const threadPendingContentRef = useRef<string | null>(null);
   const latestCreatedAtRef = useRef<string | null>(null);
+  const threadParentIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    threadParentIdRef.current = threadParentMessage?.id ?? null;
+  }, [threadParentMessage]);
 
   function mergeIntoMessages(incoming: Message[]) {
     setMessages((prev) => {
@@ -188,11 +212,33 @@ export default function ChannelChat({
 
     socket.on("message:update", ({ message }: { message: Message }) => {
       if (message.channelId !== channel.id) return;
+
+      // スレッド返信の編集・削除は、開いているスレッドパネルの返信一覧のみを更新する
+      // (チャンネル本体の一覧には返信を含めないため)
+      if (message.parentMessageId) {
+        if (message.parentMessageId === threadParentIdRef.current) {
+          setThreadReplies((prev) => mergeMessages(prev, [message]));
+        }
+        return;
+      }
+
       mergeIntoMessages([message]);
+      if (message.id === threadParentIdRef.current) {
+        setThreadParentMessage(message);
+      }
+    });
+
+    socket.on("thread:reply", ({ message }: { message: Message }) => {
+      if (message.channelId !== channel.id) return;
+      if (message.parentMessageId === threadParentIdRef.current) {
+        setThreadReplies((prev) => mergeMessages(prev, [message]));
+      }
     });
 
     socket.on("reaction:add", ({ messageId, reactions }: { messageId: string; reactions: Reaction[] }) => {
       setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)));
+      setThreadReplies((prev) => prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)));
+      setThreadParentMessage((prev) => (prev?.id === messageId ? { ...prev, reactions } : prev));
     });
 
     socket.on("error", (payload: { message: string }) => {
@@ -200,6 +246,9 @@ export default function ChannelChat({
       if (pendingContentRef.current !== null) {
         setInput(pendingContentRef.current);
         pendingContentRef.current = null;
+      } else if (threadPendingContentRef.current !== null) {
+        setThreadInput(threadPendingContentRef.current);
+        threadPendingContentRef.current = null;
       }
     });
 
@@ -240,41 +289,159 @@ export default function ChannelChat({
     setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)));
   }
 
+  async function openThread(message: Message) {
+    setThreadParentMessage(message);
+    setThreadReplies([]);
+    threadParentIdRef.current = message.id;
+    try {
+      const { parentMessage, replies } = await fetchReplies(token, channel.id, message.id);
+      if (threadParentIdRef.current !== message.id) {
+        return;
+      }
+      setThreadParentMessage(parentMessage);
+      setThreadReplies(replies);
+    } catch (err) {
+      if (threadParentIdRef.current !== message.id) {
+        return;
+      }
+      setError(err instanceof ApiError ? err.message : "スレッドの読み込みに失敗しました");
+    }
+  }
+
+  function closeThread() {
+    setThreadParentMessage(null);
+    setThreadReplies([]);
+  }
+
+  function handleThreadParentUpdated(message: Message) {
+    setThreadParentMessage(message);
+    mergeIntoMessages([message]);
+  }
+
+  function handleThreadReplyUpdated(message: Message) {
+    setThreadReplies((prev) => mergeMessages(prev, [message]));
+  }
+
+  function handleThreadReplyReacted(messageId: string, reactions: Reaction[]) {
+    setThreadReplies((prev) => prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)));
+  }
+
+  async function handleSendReply(e: React.FormEvent) {
+    e.preventDefault();
+    const parentId = threadParentMessage?.id;
+    if (!parentId) return;
+    const content = threadInput.trim();
+    if (!content) return;
+    setThreadInput("");
+
+    if (!socketRef.current?.connected) {
+      try {
+        const message = await sendReply(token, channel.id, parentId, content);
+        setThreadReplies((prev) => mergeMessages(prev, [message]));
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "返信の送信に失敗しました");
+        setThreadInput(content);
+      }
+      return;
+    }
+
+    threadPendingContentRef.current = content;
+    socketRef.current.emit("thread:reply:send", {
+      channelId: channel.id,
+      parentMessageId: parentId,
+      content,
+    });
+  }
+
   return (
     <section className="stack">
       <h3 style={{ marginBottom: "0.5rem" }}># {channel.name}</h3>
 
-      <ul className="list-reset" aria-label="投稿一覧">
-        {messages.map((m) => (
-          <MessageItem
-            key={m.id}
-            message={m}
-            token={token}
-            currentUserId={currentUserId}
-            onUpdated={handleUpdated}
-            onReacted={handleReacted}
-            onError={setError}
-          />
-        ))}
-      </ul>
+      <div className="chat-with-thread">
+        <div className="stack" style={{ flex: 1 }}>
+          <ul className="list-reset" aria-label="投稿一覧">
+            {messages.map((m) => (
+              <MessageItem
+                key={m.id}
+                message={m}
+                token={token}
+                currentUserId={currentUserId}
+                onUpdated={handleUpdated}
+                onReacted={handleReacted}
+                onError={setError}
+                onOpenThread={openThread}
+              />
+            ))}
+          </ul>
 
-      <form onSubmit={handleSend} className="card">
-        <div className="field">
-          <label htmlFor="messageContent">メッセージ</label>
-          <input
-            id="messageContent"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            required
-          />
+          <form onSubmit={handleSend} className="card">
+            <div className="field">
+              <label htmlFor="messageContent">メッセージ</label>
+              <input
+                id="messageContent"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                required
+              />
+            </div>
+            {error && (
+              <p role="alert" className="error-text">
+                {error}
+              </p>
+            )}
+            <button type="submit">送信</button>
+          </form>
         </div>
-        {error && (
-          <p role="alert" className="error-text">
-            {error}
-          </p>
+
+        {threadParentMessage && (
+          <aside className="card thread-panel stack" aria-label="スレッドパネル">
+            <div>
+              <strong>スレッド</strong>
+              <button onClick={closeThread} className="link-button" style={{ float: "right" }}>
+                閉じる
+              </button>
+            </div>
+
+            <ul className="list-reset">
+              <MessageItem
+                message={threadParentMessage}
+                token={token}
+                currentUserId={currentUserId}
+                onUpdated={handleThreadParentUpdated}
+                onReacted={handleReacted}
+                onError={setError}
+              />
+            </ul>
+
+            <ul className="list-reset" aria-label="スレッド返信一覧">
+              {threadReplies.map((r) => (
+                <MessageItem
+                  key={r.id}
+                  message={r}
+                  token={token}
+                  currentUserId={currentUserId}
+                  onUpdated={handleThreadReplyUpdated}
+                  onReacted={handleThreadReplyReacted}
+                  onError={setError}
+                />
+              ))}
+            </ul>
+
+            <form onSubmit={handleSendReply} className="card">
+              <div className="field">
+                <label htmlFor="threadReplyContent">返信</label>
+                <input
+                  id="threadReplyContent"
+                  value={threadInput}
+                  onChange={(e) => setThreadInput(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit">返信を送信</button>
+            </form>
+          </aside>
         )}
-        <button type="submit">送信</button>
-      </form>
+      </div>
     </section>
   );
 }

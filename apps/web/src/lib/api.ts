@@ -76,6 +76,8 @@ export interface Message {
   isDeleted: boolean;
   createdAt: string;
   reactions: Reaction[];
+  parentMessageId: string | null;
+  replyCount: number;
 }
 
 export class ApiError extends Error {
@@ -299,6 +301,30 @@ export async function deleteMessage(token: string, messageId: string): Promise<M
     method: "DELETE",
     token,
   });
+  return message;
+}
+
+export async function fetchReplies(
+  token: string,
+  channelId: string,
+  parentId: string,
+): Promise<{ parentMessage: Message; replies: Message[] }> {
+  return request<{ parentMessage: Message; replies: Message[] }>(
+    `/api/channels/${channelId}/messages/${parentId}/replies`,
+    { token },
+  );
+}
+
+export async function sendReply(
+  token: string,
+  channelId: string,
+  parentId: string,
+  content: string,
+): Promise<Message> {
+  const { message } = await request<{ message: Message }>(
+    `/api/channels/${channelId}/messages/${parentId}/replies`,
+    { method: "POST", body: { content }, token },
+  );
   return message;
 }
 

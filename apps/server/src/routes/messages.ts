@@ -1,6 +1,12 @@
 import { Router, type Request } from "express";
 import { isValidMessageContent } from "../lib/validation.js";
-import { createMessage, fetchMessages } from "../lib/messages.js";
+import {
+  createMessage,
+  fetchMessages,
+  fetchReplies,
+  fetchSerializedMessageById,
+  validateReplyTarget,
+} from "../lib/messages.js";
 import { authenticate } from "../middleware/auth.js";
 import { requireChannelAccess } from "../middleware/channel.js";
 
@@ -51,3 +57,49 @@ messagesRouter.post("/", async (req: Request<{ channelId: string }>, res) => {
   const message = await createMessage({ channelId, userId: req.user!.id, content });
   res.status(201).json({ message });
 });
+
+messagesRouter.get(
+  "/:parentId/replies",
+  async (req: Request<{ channelId: string; parentId: string }>, res) => {
+    const channelId = String(req.params.channelId);
+    const parentId = String(req.params.parentId);
+
+    const target = await validateReplyTarget(channelId, parentId);
+    if (!target.ok) {
+      res.status(target.status).json({ error: { code: target.code, message: target.message } });
+      return;
+    }
+
+    const parentMessage = await fetchSerializedMessageById(parentId);
+    const replies = await fetchReplies(parentId);
+    res.status(200).json({ parentMessage, replies });
+  },
+);
+
+messagesRouter.post(
+  "/:parentId/replies",
+  async (req: Request<{ channelId: string; parentId: string }>, res) => {
+    const channelId = String(req.params.channelId);
+    const parentId = String(req.params.parentId);
+    const { content } = req.body ?? {};
+
+    if (!isValidMessageContent(content)) {
+      res.status(400).json({ error: { code: "INVALID_INPUT", message: "本文の形式が不正です" } });
+      return;
+    }
+
+    const target = await validateReplyTarget(channelId, parentId);
+    if (!target.ok) {
+      res.status(target.status).json({ error: { code: target.code, message: target.message } });
+      return;
+    }
+
+    const message = await createMessage({
+      channelId,
+      userId: req.user!.id,
+      content,
+      parentMessageId: parentId,
+    });
+    res.status(201).json({ message });
+  },
+);
