@@ -50,6 +50,11 @@ export interface DmChannel {
   partner: DmPartner | null;
 }
 
+export interface Reaction {
+  emoji: string;
+  userIds: string[];
+}
+
 export interface Message {
   id: string;
   channelId: string;
@@ -57,7 +62,10 @@ export interface Message {
   username: string;
   displayName: string;
   content: string;
+  isEdited: boolean;
+  isDeleted: boolean;
   createdAt: string;
+  reactions: Reaction[];
 }
 
 export class ApiError extends Error {
@@ -200,6 +208,39 @@ export async function startDm(
     token,
   });
   return channel;
+}
+
+export async function editMessage(
+  token: string,
+  messageId: string,
+  content: string,
+): Promise<Message> {
+  const { message } = await request<{ message: Message }>(`/api/messages/${messageId}`, {
+    method: "PUT",
+    body: { content },
+    token,
+  });
+  return message;
+}
+
+export async function deleteMessage(token: string, messageId: string): Promise<Message> {
+  const { message } = await request<{ message: Message }>(`/api/messages/${messageId}`, {
+    method: "DELETE",
+    token,
+  });
+  return message;
+}
+
+export async function toggleReaction(
+  token: string,
+  messageId: string,
+  emoji: string,
+): Promise<Reaction[]> {
+  const { reactions } = await request<{ reactions: Reaction[] }>(
+    `/api/messages/${messageId}/reactions`,
+    { method: "POST", body: { emoji }, token },
+  );
+  return reactions;
 }
 
 export const SOCKET_URL = API_URL;

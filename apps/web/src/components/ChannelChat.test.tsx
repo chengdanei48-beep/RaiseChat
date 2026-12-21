@@ -13,6 +13,22 @@ function jsonResponse(status: number, body: unknown) {
   };
 }
 
+function buildMessage(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "m1",
+    channelId: "c1",
+    userId: "u1",
+    username: "alice",
+    displayName: "アリス",
+    content: "こんにちは",
+    isEdited: false,
+    isDeleted: false,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    reactions: [],
+    ...overrides,
+  };
+}
+
 const handlers: Record<string, (payload: unknown) => void> = {};
 const emit = vi.fn();
 const disconnect = vi.fn();
@@ -37,23 +53,9 @@ describe("ChannelChat", () => {
   });
 
   it("履歴を取得して表示する", async () => {
-    global.fetch = vi.fn().mockResolvedValueOnce(
-      jsonResponse(200, {
-        messages: [
-          {
-            id: "m1",
-            channelId: "c1",
-            userId: "u1",
-            username: "alice",
-            displayName: "アリス",
-            content: "こんにちは",
-            createdAt: "2026-01-01T00:00:00.000Z",
-          },
-        ],
-      }),
-    );
+    global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }));
 
-    render(<ChannelChat token="tok" channel={channel} />);
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
     await screen.findByLabelText("メッセージ");
     handlers["connect"]?.(undefined);
 
@@ -68,38 +70,20 @@ describe("ChannelChat", () => {
       }),
     );
 
-    render(<ChannelChat token="tok" channel={channel} />);
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
     await screen.findByLabelText("メッセージ");
     handlers["connect"]?.(undefined);
 
     handlers["message:new"]?.({
-      message: {
+      message: buildMessage({
         id: "m2",
-        channelId: "c1",
-        userId: "u1",
-        username: "alice",
-        displayName: "アリス",
         content: "先に届いたメッセージ",
         createdAt: "2026-01-01T00:00:01.000Z",
-      },
+      }),
     });
     expect(await screen.findByText("先に届いたメッセージ")).toBeInTheDocument();
 
-    resolveFetch(
-      jsonResponse(200, {
-        messages: [
-          {
-            id: "m1",
-            channelId: "c1",
-            userId: "u1",
-            username: "alice",
-            displayName: "アリス",
-            content: "履歴メッセージ",
-            createdAt: "2026-01-01T00:00:00.000Z",
-          },
-        ],
-      }),
-    );
+    resolveFetch(jsonResponse(200, { messages: [buildMessage({ content: "履歴メッセージ" })] }));
 
     expect(await screen.findByText("履歴メッセージ")).toBeInTheDocument();
     expect(await screen.findByText("先に届いたメッセージ")).toBeInTheDocument();
@@ -109,7 +93,7 @@ describe("ChannelChat", () => {
     global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(200, { messages: [] }));
 
     const user = userEvent.setup();
-    render(<ChannelChat token="tok" channel={channel} />);
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
 
     const input = await screen.findByLabelText("メッセージ");
     await user.type(input, "拒否されるメッセージ");
@@ -125,7 +109,7 @@ describe("ChannelChat", () => {
   it("接続時にchannel:joinを送信する", async () => {
     global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(200, { messages: [] }));
 
-    render(<ChannelChat token="tok" channel={channel} />);
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
 
     await screen.findByLabelText("メッセージ");
     handlers["connect"]?.(undefined);
@@ -136,19 +120,11 @@ describe("ChannelChat", () => {
   it("message:newを受信するとメッセージ一覧に追加される", async () => {
     global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(200, { messages: [] }));
 
-    render(<ChannelChat token="tok" channel={channel} />);
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
 
     await screen.findByLabelText("メッセージ");
     handlers["message:new"]?.({
-      message: {
-        id: "m2",
-        channelId: "c1",
-        userId: "u1",
-        username: "alice",
-        displayName: "アリス",
-        content: "新着メッセージ",
-        createdAt: "2026-01-01T00:00:01.000Z",
-      },
+      message: buildMessage({ id: "m2", content: "新着メッセージ", createdAt: "2026-01-01T00:00:01.000Z" }),
     });
 
     expect(await screen.findByText("新着メッセージ")).toBeInTheDocument();
@@ -158,7 +134,7 @@ describe("ChannelChat", () => {
     global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(200, { messages: [] }));
 
     const user = userEvent.setup();
-    render(<ChannelChat token="tok" channel={channel} />);
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
 
     const input = await screen.findByLabelText("メッセージ");
     await user.type(input, "送信テスト");
@@ -166,5 +142,132 @@ describe("ChannelChat", () => {
 
     expect(emit).toHaveBeenCalledWith("message:send", { channelId: "c1", content: "送信テスト" });
     expect(input).toHaveValue("");
+  });
+
+  it("自分のメッセージは編集でき、保存すると更新される", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, { message: buildMessage({ content: "編集後", isEdited: true }) }),
+      );
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    await user.click(screen.getByRole("button", { name: "編集" }));
+    const editInput = screen.getByLabelText("メッセージを編集");
+    await user.clear(editInput);
+    await user.type(editInput, "編集後");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByText("編集後")).toBeInTheDocument();
+    expect(await screen.findByText("(編集済み)")).toBeInTheDocument();
+  });
+
+  it("編集を開くと、別セッションでの更新後の最新本文が表示される", async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }));
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    handlers["message:update"]?.({
+      message: buildMessage({ content: "別セッションでの編集後", isEdited: true }),
+    });
+    await screen.findByText("別セッションでの編集後");
+
+    await user.click(screen.getByRole("button", { name: "編集" }));
+
+    expect(screen.getByLabelText("メッセージを編集")).toHaveValue("別セッションでの編集後");
+  });
+
+  it("他人のメッセージには編集・削除ボタンが表示されない", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage({ userId: "other" })] }));
+
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    expect(screen.queryByRole("button", { name: "編集" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "削除" })).not.toBeInTheDocument();
+  });
+
+  it("自分のメッセージを削除すると削除済み表示になる", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }))
+      .mockResolvedValueOnce(jsonResponse(200, { message: buildMessage({ isDeleted: true }) }));
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    await user.click(screen.getByRole("button", { name: "削除" }));
+
+    expect(await screen.findByText("このメッセージは削除されました")).toBeInTheDocument();
+  });
+
+  it("絵文字ボタンを押すとリアクションがトグルされる", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }))
+      .mockResolvedValueOnce(jsonResponse(200, { reactions: [{ emoji: "👍", userIds: ["u1"] }] }));
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    await user.click(screen.getByRole("button", { name: "👍" }));
+
+    expect(await screen.findByRole("button", { name: "👍 1" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("reaction:addイベントを受信するとリアクション数が更新される", async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }));
+
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    handlers["reaction:add"]?.({ messageId: "m1", reactions: [{ emoji: "❤️", userIds: ["other"] }] });
+
+    expect(await screen.findByRole("button", { name: "❤️ 1" })).toBeInTheDocument();
+  });
+
+  it("削除に失敗した場合はエラーを表示し、削除済み表示にはしない", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }))
+      .mockResolvedValueOnce(
+        jsonResponse(403, { error: { code: "FORBIDDEN", message: "自分が投稿したメッセージではありません" } }),
+      );
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    await user.click(screen.getByRole("button", { name: "削除" }));
+
+    expect(await screen.findByText("自分が投稿したメッセージではありません")).toBeInTheDocument();
+    expect(screen.getByText("こんにちは")).toBeInTheDocument();
   });
 });

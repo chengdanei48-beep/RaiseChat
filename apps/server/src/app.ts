@@ -5,6 +5,7 @@ import { workspacesRouter } from "./routes/workspaces.js";
 import { messagesRouter } from "./routes/messages.js";
 import { usersRouter } from "./routes/users.js";
 import { dmRouter } from "./routes/dm.js";
+import { messageActionsRouter } from "./routes/messageActions.js";
 
 export function createApp() {
   const app = express();
@@ -20,6 +21,7 @@ export function createApp() {
   app.use("/api/users", usersRouter);
   app.use("/api/workspaces", workspacesRouter);
   app.use("/api/channels/:channelId/messages", messagesRouter);
+  app.use("/api/messages", messageActionsRouter);
   app.use("/api/dm", dmRouter);
 
   return app;

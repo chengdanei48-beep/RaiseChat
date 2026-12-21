@@ -25,9 +25,9 @@
 | 4 | `GET /api/workspaces/:workspaceId/members` | ワークスペースメンバー一覧(DM相手選択用) | [詳細](#get-apiworkspacesworkspaceidmembers) |
 | 4 | `POST /api/dm` | DM開始(既存DM再利用) | [詳細](#post-apidm) |
 | 4 | `GET /api/dm` | 参加中のDM一覧 | [詳細](#get-apidm) |
-| 5 | `PUT /api/messages/:id` | メッセージ編集 | Phase 5で記載 |
-| 5 | `DELETE /api/messages/:id` | メッセージ削除 | Phase 5で記載 |
-| 5 | `POST /api/messages/:id/reactions` | リアクション追加/トグル | Phase 5で記載 |
+| 5 | `PUT /api/messages/:id` | メッセージ編集 | [詳細](#put-apimessagesid) |
+| 5 | `DELETE /api/messages/:id` | メッセージ削除 | [詳細](#delete-apimessagesid) |
+| 5 | `POST /api/messages/:id/reactions` | リアクション追加/トグル | [詳細](#post-apimessagesidreactions) |
 | 6 | `POST /api/invitations` | 招待発行 | Phase 6で記載 |
 | 6 | `POST /api/invitations/:id/accept` | 招待承諾 | Phase 6で記載 |
 | 7 | `DELETE /api/workspaces/:workspaceId/members/:userId` | メンバーキック | Phase 7で記載 |
@@ -43,8 +43,8 @@
 | 3 | `channel:join` | client→server | チャンネルルームに参加([詳細](#socketioイベント詳細)) |
 | 3 | `message:send` | client→server | メッセージ送信([詳細](#socketioイベント詳細)) |
 | 3 | `message:new` | server→client | チャンネル内に新着メッセージを配信([詳細](#socketioイベント詳細)) |
-| 5 | `message:update` | server→client | メッセージ編集・削除をチャンネル内に配信 |
-| 5 | `reaction:add` | server→client | リアクションの追加・削除をチャンネル内に配信 |
+| 5 | `message:update` | server→client | メッセージ編集・削除をチャンネル内に配信([詳細](#socketioイベント詳細-phase-5)) |
+| 5 | `reaction:add` | server→client | リアクションの追加・削除をチャンネル内に配信([詳細](#socketioイベント詳細-phase-5)) |
 | 9 | `notification:new` | server→client | メンション・未読通知を該当ユーザーに配信 |
 
 ## 共通仕様
@@ -162,8 +162,8 @@
 
 - 要認証・要チャンネルアクセス
 - クエリ: `before`(省略可、ISO8601タイムスタンプ。指定時はそれより前のメッセージを取得)、`limit`(省略可、デフォルト50、最大100)
-- 処理: `is_deleted=false`のメッセージを`created_at`降順で`limit`件取得し、`created_at`昇順に並べ替えて返す(`before`未指定時は最新`limit`件。再接続時の未取得分取得は、クライアントが保持する最新メッセージ以降を`GET`し直して補う)
-- レスポンス(200): `{ "messages": [{ "id": uuid, "channelId": uuid, "userId": uuid, "username": string, "displayName": string, "content": string, "createdAt": string }] }`
+- 処理: `created_at`降順で`limit`件取得し、`created_at`昇順に並べ替えて返す(`before`未指定時は最新`limit`件。再接続時の未取得分取得は、クライアントが保持する最新メッセージ以降を`GET`し直して補う)。`is_deleted=true`のメッセージも含めて返す(Phase 5で「削除済み」をクライアント側で表示するため)
+- レスポンス(200): `{ "messages": [Messageオブジェクト, ...] }`(Messageオブジェクトの形式は[「Messageオブジェクトの形式」](#messageオブジェクトの形式-phase-5)参照)
 - エラー: `403`(チャンネルアクセス不可)、`404`(チャンネル不存在)
 
 ### POST /api/channels/:channelId/messages
@@ -171,7 +171,7 @@
 - 要認証・要チャンネルアクセス
 - リクエスト: `{ "content": string }`
 - 処理: メッセージをDBに保存し、Socket.io経由で`message:new`をチャンネルルーム(`channel:<channelId>`)に配信する([F-004](features.md#f-004-チャンネル内テキストチャットリアルタイムmust))。HTTP経由でもSocket.io接続の有無によらず送信できるようにする(Socket.io未接続環境向けのフォールバック)
-- レスポンス(201): `{ "message": { "id": uuid, "channelId": uuid, "userId": uuid, "username": string, "displayName": string, "content": string, "createdAt": string } }`
+- レスポンス(201): `{ "message": Messageオブジェクト }`
 - エラー: `400`(本文のバリデーション)、`403`(チャンネルアクセス不可)、`404`(チャンネル不存在)
 
 ### Socket.ioイベント詳細
@@ -236,3 +236,67 @@
 - 処理: 自分が参加している当該ワークスペースの`type="dm"`チャンネルを一覧で返す(S-003の「DM一覧」)
 - レスポンス(200): `{ "channels": [{ "id": uuid, "workspaceId": uuid, "type": "dm", "partner": { "id": uuid, "username": string, "displayName": string } }] }`
 - エラー: `403`(ワークスペースのメンバーでない)
+
+---
+
+## Phase 5: メッセージ編集・削除・絵文字リアクション
+
+### Messageオブジェクトの形式(Phase 5)
+
+Phase 3で定義した形式にフィールドを追加する。`GET/POST /api/channels/:channelId/messages`、`PUT/DELETE /api/messages/:id`のレスポンス、および`message:new`/`message:update`のSocket.ioイベントで共通して使う。
+
+```
+{
+  "id": uuid,
+  "channelId": uuid,
+  "userId": uuid,
+  "username": string,
+  "displayName": string,
+  "content": string,
+  "isEdited": boolean,
+  "isDeleted": boolean,
+  "createdAt": string,
+  "reactions": [{ "emoji": string, "userIds": [uuid, ...] }]
+}
+```
+
+- `isDeleted=true`の場合もAPI上は`content`を返す(DBは論理削除のみで本文を消さない)。クライアント側で`isDeleted`を見て「このメッセージは削除されました」のような表示に差し替える([F-007](features.md#f-007-メッセージ編集削除should)の代替フロー)
+- `reactions`は絵文字ごとにリアクションしたユーザーIDをまとめたもの。件数は`userIds.length`、自分がリアクション済みかは`userIds.includes(自分のuserId)`でクライアント側が判定する
+
+### バリデーションルール(Phase 5)
+
+- `emoji`: 1〜20文字(`reactions.emoji varchar(20)`)
+
+### メッセージ操作共通の認可
+
+- `PUT/DELETE/POST /api/messages/:id`系は、まず`:id`のメッセージが存在するかを確認し(`404`)、そのメッセージが属するチャンネルに対して「チャンネル認可ミドルウェア」(Phase 3)と同じアクセスチェックを行う(`403`)
+- `PUT/DELETE`はさらに`messages.user_id`がリクエストユーザーと一致することを確認する(`docs/database.md`「認可方針」)。一致しなければ`403`
+- `PUT`と`POST .../reactions`は、対象メッセージが既に`is_deleted=true`の場合`409`を返す(削除済みメッセージは編集・リアクション不可)
+
+### PUT /api/messages/:id
+
+- 要認証・要メッセージアクセス・要本人
+- リクエスト: `{ "content": string }`
+- 処理: 本文を更新し`is_edited=true`にする。Socket.io経由で`message:update`をチャンネルルームに配信する
+- レスポンス(200): `{ "message": Messageオブジェクト }`
+- エラー: `400`(本文のバリデーション)、`403`(チャンネルアクセス不可/本人でない)、`404`(メッセージ不存在)、`409`(削除済み)
+
+### DELETE /api/messages/:id
+
+- 要認証・要メッセージアクセス・要本人
+- 処理: `is_deleted=true`にする(論理削除)。Socket.io経由で`message:update`をチャンネルルームに配信する
+- レスポンス(200): `{ "message": Messageオブジェクト }`(`isDeleted=true`)
+- エラー: `403`(チャンネルアクセス不可/本人でない)、`404`(メッセージ不存在)
+
+### POST /api/messages/:id/reactions
+
+- 要認証・要メッセージアクセス(本人以外のチャンネル参加者も可)
+- リクエスト: `{ "emoji": string }`
+- 処理: 既に自分が同じメッセージに同じ`emoji`でリアクション済みなら削除(トグルオフ)、そうでなければ追加する(トグルオン)。[F-008](features.md#f-008-絵文字リアクションshould)。Socket.io経由で`reaction:add`をチャンネルルームに配信する
+- レスポンス(200): `{ "reactions": [{ "emoji": string, "userIds": [uuid, ...] }] }`(そのメッセージの更新後のリアクション一覧)
+- エラー: `400`(`emoji`のバリデーション)、`403`(チャンネルアクセス不可)、`404`(メッセージ不存在)、`409`(削除済み)
+
+### Socket.ioイベント詳細(Phase 5)
+
+- `message:update`(server→client): メッセージの編集・削除後、`channel:<channelId>`ルームに更新後のMessageオブジェクトを`{ "message": Messageオブジェクト }`の形式でブロードキャストする
+- `reaction:add`(server→client): リアクションの追加・削除(トグル)後、`channel:<channelId>`ルームに`{ "messageId": uuid, "reactions": [{ "emoji": string, "userIds": [uuid, ...] }] }`をブロードキャストする
