@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { channelRoom, getIo } from "./socket.js";
+import { saveMentionsForMessage } from "./mentions.js";
 
 const messageWithUser = {
   include: { user: true, reactions: true },
@@ -108,6 +109,19 @@ export async function createMessage(params: {
 
   const serialized = serializeMessage(message);
   getIo()?.to(channelRoom(params.channelId)).emit("message:new", { message: serialized });
+
+  // メンション保存の失敗で、既に保存・配信済みの送信自体を失敗扱いにしない
+  try {
+    await saveMentionsForMessage({
+      messageId: message.id,
+      channelId: params.channelId,
+      content: params.content,
+    });
+  } catch {
+    // Prismaのエラーにはクエリ引数(メッセージ本文を含む)が含まれ得るため、
+    // 生のエラーオブジェクトは出力せずメッセージIDのみ記録する
+    console.error(`メンションの保存に失敗しました(messageId=${message.id})`);
+  }
 
   return serialized;
 }

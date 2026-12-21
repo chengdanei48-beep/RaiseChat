@@ -2,16 +2,20 @@
 
 import { useEffect, useState } from "react";
 import {
+  acceptInvitation,
   ApiError,
   createChannel,
   createWorkspace,
   fetchChannels,
   fetchDms,
+  fetchInvitations,
   fetchMembers,
   fetchWorkspaces,
+  sendInvitation,
   startDm,
   type Channel,
   type DmChannel,
+  type Invitation,
   type Member,
   type Workspace,
 } from "@/lib/api";
@@ -42,11 +46,16 @@ export default function WorkspaceDashboard({
   const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [newChannelName, setNewChannelName] = useState("");
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [inviteUsername, setInviteUsername] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchWorkspaces(token)
       .then(setWorkspaces)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
+    fetchInvitations(token)
+      .then(setInvitations)
       .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
   }, [token]);
 
@@ -85,6 +94,29 @@ export default function WorkspaceDashboard({
       setNewChannelName("");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "作成に失敗しました");
+    }
+  }
+
+  async function handleInvite(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    setError(null);
+    try {
+      await sendInvitation(token, selected.id, inviteUsername);
+      setInviteUsername("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "招待に失敗しました");
+    }
+  }
+
+  async function handleAcceptInvitation(invitation: Invitation) {
+    setError(null);
+    try {
+      const workspace = await acceptInvitation(token, invitation.id);
+      setWorkspaces((prev) => (prev.some((w) => w.id === workspace.id) ? prev : [...prev, workspace]));
+      setInvitations((prev) => prev.filter((i) => i.id !== invitation.id));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "招待の承諾に失敗しました");
     }
   }
 
@@ -160,6 +192,19 @@ export default function WorkspaceDashboard({
           </ul>
         </div>
 
+        <form onSubmit={handleInvite} className="card">
+          <div className="field">
+            <label htmlFor="inviteUsername">招待するユーザー名</label>
+            <input
+              id="inviteUsername"
+              value={inviteUsername}
+              onChange={(e) => setInviteUsername(e.target.value)}
+              required
+            />
+          </div>
+          <button type="submit">ワークスペースに招待</button>
+        </form>
+
         {otherMembers.length > 0 && (
           <div>
             <h3 style={{ marginBottom: "0.5rem" }}>メンバー(DMを開始)</h3>
@@ -197,6 +242,20 @@ export default function WorkspaceDashboard({
           ))}
         </ul>
       </div>
+
+      {invitations.length > 0 && (
+        <div>
+          <h3 style={{ marginBottom: "0.5rem" }}>届いている招待</h3>
+          <ul className="list-reset">
+            {invitations.map((invitation) => (
+              <li key={invitation.id}>
+                {invitation.workspaceName}
+                <button onClick={() => handleAcceptInvitation(invitation)}>承諾</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <form onSubmit={handleCreateWorkspace} className="card">
         <div className="field">

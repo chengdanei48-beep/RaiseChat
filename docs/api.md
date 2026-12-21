@@ -28,8 +28,9 @@
 | 5 | `PUT /api/messages/:id` | メッセージ編集 | [詳細](#put-apimessagesid) |
 | 5 | `DELETE /api/messages/:id` | メッセージ削除 | [詳細](#delete-apimessagesid) |
 | 5 | `POST /api/messages/:id/reactions` | リアクション追加/トグル | [詳細](#post-apimessagesidreactions) |
-| 6 | `POST /api/invitations` | 招待発行 | Phase 6で記載 |
-| 6 | `POST /api/invitations/:id/accept` | 招待承諾 | Phase 6で記載 |
+| 6 | `POST /api/invitations` | 招待発行 | [詳細](#post-apiinvitations) |
+| 6 | `GET /api/invitations` | 自分宛ての招待一覧(承諾待ち) | [詳細](#get-apiinvitations) |
+| 6 | `POST /api/invitations/:id/accept` | 招待承諾 | [詳細](#post-apiinvitationsidaccept) |
 | 7 | `DELETE /api/workspaces/:workspaceId/members/:userId` | メンバーキック | Phase 7で記載 |
 | 7 | `DELETE /api/channels/:channelId` | チャンネル削除 | Phase 7で記載 |
 | 8 | `POST /api/channels/:channelId/messages/:parentId/replies` | スレッド返信 | Phase 8で記載 |
@@ -300,3 +301,34 @@ Phase 3で定義した形式にフィールドを追加する。`GET/POST /api/c
 
 - `message:update`(server→client): メッセージの編集・削除後、`channel:<channelId>`ルームに更新後のMessageオブジェクトを`{ "message": Messageオブジェクト }`の形式でブロードキャストする
 - `reaction:add`(server→client): リアクションの追加・削除(トグル)後、`channel:<channelId>`ルームに`{ "messageId": uuid, "reactions": [{ "emoji": string, "userIds": [uuid, ...] }] }`をブロードキャストする
+
+---
+
+## Phase 6: メンション(F-009) + 友人の招待機能(F-010)
+
+### メンション抽出・保存
+
+- メッセージ送信(`POST /api/channels/:channelId/messages`・`message:send`共通)時、本文から`@[a-zA-Z0-9_-]+`(usernameと同じ文字種)のパターンで`@ユーザー名`を抽出する(重複は除く)
+- 抽出した各ユーザー名について、該当ユーザーが実在し、かつそのメッセージの投稿先チャンネルに対して「チャンネル認可ミドルウェア」(Phase 3)と同じ基準でアクセス権を持つ場合のみ、`mentions`テーブルに`(message_id, mentioned_user_id)`を保存する(該当しないユーザー名は無視し、エラーにはしない)
+- メンションされたユーザーへの通知UI配信(バッジ表示等)はPhase 9([F-017](features.md#f-017-通知未読メッセージメンションcould))で対応するため、現時点では保存のみ行う
+
+### POST /api/invitations
+
+- 要認証
+- リクエスト: `{ "workspaceId": uuid, "invitedUsername": string }`
+- 処理: リクエストユーザーが`workspaceId`のワークスペースメンバーであることを確認する。`invitedUsername`のユーザーが実在すること、既に当該ワークスペースのメンバーでないこと、同じ組み合わせの`pending`招待が既に存在しないことを確認し、招待(`status="pending"`)を作成する。[F-010](features.md#f-010-友人の招待機能should)
+- レスポンス(201): `{ "invitation": { "id": uuid, "workspaceId": uuid, "invitedBy": uuid, "invitedUsername": string, "status": string, "createdAt": string } }`
+- エラー: `400`(`invitedUsername`のバリデーション)、`403`(リクエストユーザーがワークスペースメンバーでない)、`404`(ワークスペース不存在、または`invitedUsername`のユーザーが不存在)、`409`(既にメンバー、または既に`pending`の招待が存在する)
+
+### GET /api/invitations
+
+- 要認証
+- 処理: リクエストユーザーの`username`と`invited_username`が一致し、`status="pending"`の招待一覧を返す
+- レスポンス(200): `{ "invitations": [{ "id": uuid, "workspaceId": uuid, "workspaceName": string, "invitedBy": uuid, "invitedByUsername": string, "status": string, "createdAt": string }, ...] }`
+
+### POST /api/invitations/:id/accept
+
+- 要認証
+- 処理: `:id`の招待が存在するか確認する(`404`)。招待の`invited_username`がリクエストユーザーの`username`と一致するか確認する(`403`)。`status`が`pending`であることを確認する(`409`、既に`accepted`の場合)。確認後、ワークスペースメンバー(`workspace_members`、`role="member"`)に追加し、招待の`status`を`accepted`にする(同時承諾のレースは`workspace_members`の`unique(workspace_id, user_id)`制約で防ぎ、重複作成時は既存メンバーシップを結果として扱う)
+- レスポンス(200): `{ "workspace": { "id": uuid, "name": string, "ownerId": uuid, "role": "member" } }`
+- エラー: `403`(`invited_username`がリクエストユーザーと不一致)、`404`(招待不存在)、`409`(既に`accepted`)

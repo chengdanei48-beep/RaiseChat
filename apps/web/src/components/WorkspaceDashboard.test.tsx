@@ -24,7 +24,8 @@ describe("WorkspaceDashboard", () => {
       .fn()
       .mockResolvedValueOnce(
         jsonResponse(200, { workspaces: [{ id: "w1", name: "テスト団", ownerId: "u1", role: "owner" }] }),
-      );
+      )
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }));
 
     render(<WorkspaceDashboard token="tok" currentUserId="u1" />);
 
@@ -35,6 +36,7 @@ describe("WorkspaceDashboard", () => {
     global.fetch = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(200, { workspaces: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }))
       .mockResolvedValueOnce(
         jsonResponse(201, { workspace: { id: "w2", name: "新団体", ownerId: "u1" } }),
       );
@@ -55,6 +57,7 @@ describe("WorkspaceDashboard", () => {
       .mockResolvedValueOnce(
         jsonResponse(200, { workspaces: [{ id: "w1", name: "テスト団", ownerId: "u1", role: "owner" }] }),
       )
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }))
       .mockResolvedValueOnce(
         jsonResponse(200, { channels: [{ id: "c1", workspaceId: "w1", name: "general", type: "public" }] }),
       )
@@ -75,6 +78,7 @@ describe("WorkspaceDashboard", () => {
       .mockResolvedValueOnce(
         jsonResponse(200, { workspaces: [{ id: "w1", name: "テスト団", ownerId: "u1", role: "owner" }] }),
       )
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }))
       .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
       .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
       .mockResolvedValueOnce(jsonResponse(200, { members: [] }))
@@ -99,6 +103,7 @@ describe("WorkspaceDashboard", () => {
       .mockResolvedValueOnce(
         jsonResponse(200, { workspaces: [{ id: "w1", name: "テスト団", ownerId: "u1", role: "owner" }] }),
       )
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }))
       .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
       .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
       .mockResolvedValueOnce(
@@ -130,5 +135,72 @@ describe("WorkspaceDashboard", () => {
     await user.click(await screen.findByRole("button", { name: "ボブ" }));
 
     expect(await screen.findByLabelText("メッセージ")).toBeInTheDocument();
+  });
+
+  it("ワークスペース内からユーザー名で招待を送信できる", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, { workspaces: [{ id: "w1", name: "テスト団", ownerId: "u1", role: "owner" }] }),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { members: [] }))
+      .mockResolvedValueOnce(
+        jsonResponse(201, {
+          invitation: {
+            id: "inv1",
+            workspaceId: "w1",
+            invitedBy: "u1",
+            invitedUsername: "carol",
+            status: "pending",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        }),
+      );
+
+    const user = userEvent.setup();
+    render(<WorkspaceDashboard token="tok" currentUserId="u1" />);
+
+    await user.click(await screen.findByRole("button", { name: "テスト団" }));
+    await screen.findByLabelText("招待するユーザー名");
+    await user.type(screen.getByLabelText("招待するユーザー名"), "carol");
+    await user.click(screen.getByRole("button", { name: "ワークスペースに招待" }));
+
+    expect(screen.getByLabelText("招待するユーザー名")).toHaveValue("");
+  });
+
+  it("届いている招待を承諾するとワークスペース一覧に追加される", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { workspaces: [] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          invitations: [
+            {
+              id: "inv1",
+              workspaceId: "w2",
+              workspaceName: "招待された団体",
+              invitedBy: "u9",
+              invitedByUsername: "owner9",
+              status: "pending",
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(200, { workspace: { id: "w2", name: "招待された団体", ownerId: "u9", role: "member" } }),
+      );
+
+    const user = userEvent.setup();
+    render(<WorkspaceDashboard token="tok" currentUserId="u1" />);
+
+    await screen.findByText("招待された団体");
+    await user.click(screen.getByRole("button", { name: "承諾" }));
+
+    expect(await screen.findByRole("button", { name: "招待された団体" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "承諾" })).not.toBeInTheDocument();
   });
 });

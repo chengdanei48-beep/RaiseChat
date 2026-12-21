@@ -165,5 +165,9 @@ model Invitation {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   inviter   User      @relation("InvitedBy", fields: [invitedBy], references: [id])
 
+  // 同じワークスペース・招待先ユーザー名へのpending招待の重複を防ぐ部分一意インデックスを
+  // マイグレーションで追加している(status='pendingの行のみ対象。Prismaの@@uniqueは
+  // 条件付き一意制約を表現できないため、ここには現れない)。将来メンバーが抜けた後の
+  // 再招待(status='accepted'の古い行がある場合)を妨げないようにするため全体の一意制約にはしない。
   @@map("invitations")
 }

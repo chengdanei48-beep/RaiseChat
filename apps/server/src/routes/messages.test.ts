@@ -106,6 +106,46 @@ describe("POST /api/channels/:channelId/messages", () => {
 
     expect(res.status).toBe(401);
   });
+
+  it("同じチャンネルにアクセスできるユーザーをメンションすると保存される", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const { workspaceId, channelId } = await createWorkspaceWithChannel(ownerToken);
+
+    const { token: memberToken, userId: memberId, username: memberUsername } =
+      await registerAndLogin();
+    await request(app)
+      .post("/api/invitations")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ workspaceId, invitedUsername: memberUsername });
+    const invitations = await request(app)
+      .get("/api/invitations")
+      .set("Authorization", `Bearer ${memberToken}`);
+    await request(app)
+      .post(`/api/invitations/${invitations.body.invitations[0].id}/accept`)
+      .set("Authorization", `Bearer ${memberToken}`);
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ content: `@${memberUsername} よろしく` });
+
+    const mentions = await prisma.mention.findMany({ where: { messageId: res.body.message.id } });
+    expect(mentions.map((m) => m.mentionedUserId)).toEqual([memberId]);
+  });
+
+  it("チャンネルにアクセスできないユーザーをメンションしても保存されない", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(ownerToken);
+    const { username: outsiderUsername } = await registerAndLogin();
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ content: `@${outsiderUsername} よろしく` });
+
+    const mentions = await prisma.mention.findMany({ where: { messageId: res.body.message.id } });
+    expect(mentions).toEqual([]);
+  });
 });
 
 describe("GET /api/channels/:channelId/messages", () => {
