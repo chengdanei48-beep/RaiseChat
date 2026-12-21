@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { isValidDisplayName, isValidPassword, isValidUsername } from "./validation.js";
+
+describe("isValidUsername", () => {
+  it("3文字未満は無効", () => {
+    expect(isValidUsername("ab")).toBe(false);
+  });
+
+  it("3文字(下限境界)は有効", () => {
+    expect(isValidUsername("abc")).toBe(true);
+  });
+
+  it("32文字(上限境界)は有効", () => {
+    expect(isValidUsername("a".repeat(32))).toBe(true);
+  });
+
+  it("33文字(上限+1)は無効", () => {
+    expect(isValidUsername("a".repeat(33))).toBe(false);
+  });
+
+  it("英数字・アンダースコア・ハイフンのみ有効", () => {
+    expect(isValidUsername("user_name-01")).toBe(true);
+  });
+
+  it("許可されない記号を含む場合は無効", () => {
+    expect(isValidUsername("user name")).toBe(false);
+    expect(isValidUsername("user@name")).toBe(false);
+  });
+
+  it("文字列以外は無効", () => {
+    expect(isValidUsername(123)).toBe(false);
+    expect(isValidUsername(undefined)).toBe(false);
+  });
+});
+
+describe("isValidPassword", () => {
+  it("0文字は無効", () => {
+    expect(isValidPassword("")).toBe(false);
+  });
+
+  it("7文字(下限-1)は無効", () => {
+    expect(isValidPassword("a".repeat(7))).toBe(false);
+  });
+
+  it("8文字(下限境界)は有効", () => {
+    expect(isValidPassword("a".repeat(8))).toBe(true);
+  });
+
+  it("72文字(上限境界)は有効", () => {
+    expect(isValidPassword("a".repeat(72))).toBe(true);
+  });
+
+  it("73文字(上限+1)は無効", () => {
+    expect(isValidPassword("a".repeat(73))).toBe(false);
+  });
+
+  it("文字列以外は無効", () => {
+    expect(isValidPassword(12345678)).toBe(false);
+  });
+});
+
+describe("isValidDisplayName", () => {
+  it("0文字は無効", () => {
+    expect(isValidDisplayName("")).toBe(false);
+  });
+
+  it("1文字(下限境界)は有効", () => {
+    expect(isValidDisplayName("a")).toBe(true);
+  });
+
+  it("50文字(上限境界)は有効", () => {
+    expect(isValidDisplayName("a".repeat(50))).toBe(true);
+  });
+
+  it("51文字(上限+1)は無効", () => {
+    expect(isValidDisplayName("a".repeat(51))).toBe(false);
+  });
+});
