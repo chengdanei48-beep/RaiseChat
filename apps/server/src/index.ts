@@ -1,7 +1,10 @@
-import "dotenv/config";
+import { config } from "dotenv";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { createApp } from "./app.js";
+
+config();
+config({ path: ".env.local", override: true });
 
 const port = Number(process.env.PORT ?? 4000);
 
