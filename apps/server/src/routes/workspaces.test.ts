@@ -133,7 +133,7 @@ describe("POST /api/workspaces/:workspaceId/channels", () => {
     expect(res.status).toBe(403);
   });
 
-  it("typeがpublic以外の場合は400", async () => {
+  it("typeがpublic/private以外の場合は400", async () => {
     const { token } = await registerAndLogin();
     const wsRes = await request(app)
       .post("/api/workspaces")
@@ -144,7 +144,82 @@ describe("POST /api/workspaces/:workspaceId/channels", () => {
     const res = await request(app)
       .post(`/api/workspaces/${wsRes.body.workspace.id}/channels`)
       .set("Authorization", `Bearer ${token}`)
-      .send({ name: "secret", type: "private" });
+      .send({ name: "secret", type: "unknown" });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("プライベートチャンネルを作成でき、指定したメンバーのみchannel_membersに登録される", async () => {
+    const { token: ownerToken, userId: ownerUserId } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "プライベートチャンネルテスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+    const workspaceId = wsRes.body.workspace.id;
+
+    const { userId: invitedUserId, username: invitedUsername } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: { workspaceId, userId: invitedUserId, role: "member" },
+    });
+    const { userId: notInvitedUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: { workspaceId, userId: notInvitedUserId, role: "member" },
+    });
+
+    const res = await request(app)
+      .post(`/api/workspaces/${workspaceId}/channels`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "secret", type: "private", memberUsernames: [invitedUsername] });
+
+    expect(res.status).toBe(201);
+    expect(res.body.channel.type).toBe("private");
+
+    const channelId = res.body.channel.id;
+    const ownerMember = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId, userId: ownerUserId } },
+    });
+    expect(ownerMember).not.toBeNull();
+    const invitedMember = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId, userId: invitedUserId } },
+    });
+    expect(invitedMember).not.toBeNull();
+    const notInvitedMember = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId, userId: notInvitedUserId } },
+    });
+    expect(notInvitedMember).toBeNull();
+  });
+
+  it("memberUsernamesに存在しないユーザー名が含まれる場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "プライベート存在しないユーザーテスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+
+    const res = await request(app)
+      .post(`/api/workspaces/${wsRes.body.workspace.id}/channels`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "secret", type: "private", memberUsernames: ["no_such_user_xyz"] });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("memberUsernamesにワークスペースのメンバーでないユーザー名が含まれる場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "プライベート非メンバーテスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+
+    const { username: outsiderUsername } = await registerAndLogin();
+
+    const res = await request(app)
+      .post(`/api/workspaces/${wsRes.body.workspace.id}/channels`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "secret", type: "private", memberUsernames: [outsiderUsername] });
 
     expect(res.status).toBe(400);
   });
@@ -227,5 +302,86 @@ describe("GET /api/workspaces/:workspaceId/members", () => {
       .set("Authorization", `Bearer ${otherToken}`);
 
     expect(res.status).toBe(403);
+  });
+});
+
+describe("DELETE /api/workspaces/:workspaceId/members/:userId", () => {
+  async function setupWorkspaceWithMember() {
+    const { token: ownerToken, userId: ownerUserId } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "キックテスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+    const workspaceId = wsRes.body.workspace.id;
+
+    const { token: memberToken, userId: memberUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: { workspaceId, userId: memberUserId, role: "member" },
+    });
+
+    return { ownerToken, ownerUserId, memberToken, memberUserId, workspaceId };
+  }
+
+  it("オーナーはメンバーをキックでき、所属チャンネルのchannel_membersからも削除される", async () => {
+    const { ownerToken, memberUserId, workspaceId } = await setupWorkspaceWithMember();
+
+    const chRes = await request(app)
+      .post(`/api/workspaces/${workspaceId}/channels`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "general", type: "public" });
+    await prisma.channelMember.create({
+      data: { channelId: chRes.body.channel.id, userId: memberUserId },
+    });
+
+    const res = await request(app)
+      .delete(`/api/workspaces/${workspaceId}/members/${memberUserId}`)
+      .set("Authorization", `Bearer ${ownerToken}`);
+
+    expect(res.status).toBe(200);
+
+    const membership = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: memberUserId } },
+    });
+    expect(membership).toBeNull();
+
+    const channelMembership = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId: chRes.body.channel.id, userId: memberUserId } },
+    });
+    expect(channelMembership).toBeNull();
+  });
+
+  it("メンバーがキックしようとした場合は403", async () => {
+    const { memberToken, workspaceId } = await setupWorkspaceWithMember();
+    const { userId: anotherUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: { workspaceId, userId: anotherUserId, role: "member" },
+    });
+
+    const res = await request(app)
+      .delete(`/api/workspaces/${workspaceId}/members/${anotherUserId}`)
+      .set("Authorization", `Bearer ${memberToken}`);
+
+    expect(res.status).toBe(403);
+  });
+
+  it("オーナー自身をキックしようとした場合は403", async () => {
+    const { ownerToken, ownerUserId, workspaceId } = await setupWorkspaceWithMember();
+
+    const res = await request(app)
+      .delete(`/api/workspaces/${workspaceId}/members/${ownerUserId}`)
+      .set("Authorization", `Bearer ${ownerToken}`);
+
+    expect(res.status).toBe(403);
+  });
+
+  it("対象がメンバーでない場合は404", async () => {
+    const { ownerToken, workspaceId } = await setupWorkspaceWithMember();
+
+    const res = await request(app)
+      .delete(`/api/workspaces/${workspaceId}/members/${randomUUID()}`)
+      .set("Authorization", `Bearer ${ownerToken}`);
+
+    expect(res.status).toBe(404);
   });
 });

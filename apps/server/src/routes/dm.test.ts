@@ -107,6 +107,40 @@ describe("POST /api/dm", () => {
     expect(channelCount).toBe(1);
   });
 
+  it("キック後に再招待されchannel_membersが失われていても、既存DMを開くと復元される", async () => {
+    const { token: aToken, userId: aUserId } = await registerAndLogin();
+    const { userId: bUserId } = await registerAndLogin();
+    const workspaceId = await createWorkspace(aToken);
+    await prisma.workspaceMember.create({ data: { workspaceId, userId: bUserId, role: "member" } });
+
+    const created = await request(app)
+      .post("/api/dm")
+      .set("Authorization", `Bearer ${aToken}`)
+      .send({ workspaceId, userId: bUserId });
+    const channelId = created.body.channel.id as string;
+
+    // キック相当の操作を模してchannel_membersを削除する(実際のキックAPIと同じ状態を再現)
+    await prisma.channelMember.deleteMany({ where: { channelId, userId: bUserId } });
+
+    const reopened = await request(app)
+      .post("/api/dm")
+      .set("Authorization", `Bearer ${aToken}`)
+      .send({ workspaceId, userId: bUserId });
+
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.channel.id).toBe(channelId);
+
+    const restored = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId, userId: bUserId } },
+    });
+    expect(restored).not.toBeNull();
+
+    const selfMember = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId, userId: aUserId } },
+    });
+    expect(selfMember).not.toBeNull();
+  });
+
   it("自分自身を指定した場合は400", async () => {
     const { token, userId } = await registerAndLogin();
     const workspaceId = await createWorkspace(token);

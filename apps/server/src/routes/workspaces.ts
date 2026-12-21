@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma.js";
-import { isValidChannelName, isValidWorkspaceName } from "../lib/validation.js";
+import { isValidChannelName, isValidChannelType, isValidWorkspaceName } from "../lib/validation.js";
 import { authenticate } from "../middleware/auth.js";
 import { requireWorkspaceMember } from "../middleware/workspace.js";
 
@@ -50,14 +50,51 @@ workspacesRouter.get("/", async (req, res) => {
 });
 
 workspacesRouter.post("/:workspaceId/channels", requireWorkspaceMember, async (req, res) => {
-  const { name, type } = req.body ?? {};
+  const { name, type, memberUsernames } = req.body ?? {};
   const workspaceId = String(req.params.workspaceId);
 
-  if (!isValidChannelName(name) || type !== "public") {
+  if (!isValidChannelName(name) || !isValidChannelType(type)) {
     res.status(400).json({
       error: { code: "INVALID_INPUT", message: "チャンネル名またはtypeが不正です" },
     });
     return;
+  }
+
+  let memberIds: string[] = [];
+  if (type === "private") {
+    if (memberUsernames !== undefined) {
+      if (
+        !Array.isArray(memberUsernames) ||
+        !memberUsernames.every((u): u is string => typeof u === "string")
+      ) {
+        res
+          .status(400)
+          .json({ error: { code: "INVALID_INPUT", message: "memberUsernamesの形式が不正です" } });
+        return;
+      }
+
+      const uniqueUsernames = [...new Set(memberUsernames)];
+      const users = await prisma.user.findMany({ where: { username: { in: uniqueUsernames } } });
+      if (users.length !== uniqueUsernames.length) {
+        res
+          .status(400)
+          .json({ error: { code: "INVALID_INPUT", message: "存在しないユーザー名が含まれています" } });
+        return;
+      }
+
+      const candidateIds = users.map((u) => u.id);
+      const memberships = await prisma.workspaceMember.findMany({
+        where: { workspaceId, userId: { in: candidateIds } },
+      });
+      if (memberships.length !== candidateIds.length) {
+        res.status(400).json({
+          error: { code: "INVALID_INPUT", message: "ワークスペースのメンバーでないユーザー名が含まれています" },
+        });
+        return;
+      }
+
+      memberIds = candidateIds.filter((id) => id !== req.user!.id);
+    }
   }
 
   const channel = await prisma.channel.create({
@@ -67,7 +104,7 @@ workspacesRouter.post("/:workspaceId/channels", requireWorkspaceMember, async (r
       type,
       createdBy: req.user!.id,
       members: {
-        create: { userId: req.user!.id },
+        create: [req.user!.id, ...memberIds].map((userId) => ({ userId })),
       },
     },
   });
@@ -81,6 +118,50 @@ workspacesRouter.post("/:workspaceId/channels", requireWorkspaceMember, async (r
     },
   });
 });
+
+workspacesRouter.delete(
+  "/:workspaceId/members/:userId",
+  requireWorkspaceMember,
+  async (req, res) => {
+    const workspaceId = String(req.params.workspaceId);
+    const targetUserId = String(req.params.userId);
+
+    if (req.workspaceMember!.role !== "owner") {
+      res
+        .status(403)
+        .json({ error: { code: "FORBIDDEN", message: "オーナーのみキックできます" } });
+      return;
+    }
+
+    const target = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: targetUserId } },
+    });
+    if (!target) {
+      res
+        .status(404)
+        .json({ error: { code: "NOT_FOUND", message: "対象ユーザーはメンバーではありません" } });
+      return;
+    }
+
+    if (target.role === "owner") {
+      res
+        .status(403)
+        .json({ error: { code: "FORBIDDEN", message: "オーナーをキックすることはできません" } });
+      return;
+    }
+
+    await prisma.$transaction([
+      prisma.channelMember.deleteMany({
+        where: { userId: targetUserId, channel: { workspaceId } },
+      }),
+      prisma.workspaceMember.delete({
+        where: { workspaceId_userId: { workspaceId, userId: targetUserId } },
+      }),
+    ]);
+
+    res.status(200).json({ workspaceId, userId: targetUserId });
+  },
+);
 
 workspacesRouter.get("/:workspaceId/members", requireWorkspaceMember, async (req, res) => {
   const workspaceId = String(req.params.workspaceId);

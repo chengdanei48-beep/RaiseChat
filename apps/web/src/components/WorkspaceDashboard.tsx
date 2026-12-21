@@ -6,11 +6,13 @@ import {
   ApiError,
   createChannel,
   createWorkspace,
+  deleteChannel,
   fetchChannels,
   fetchDms,
   fetchInvitations,
   fetchMembers,
   fetchWorkspaces,
+  kickMember,
   sendInvitation,
   startDm,
   type Channel,
@@ -46,8 +48,11 @@ export default function WorkspaceDashboard({
   const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [newChannelName, setNewChannelName] = useState("");
+  const [newChannelType, setNewChannelType] = useState<"public" | "private">("public");
+  const [newChannelMemberUsernames, setNewChannelMemberUsernames] = useState<string[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [inviteUsername, setInviteUsername] = useState("");
+  const [showManage, setShowManage] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -89,11 +94,44 @@ export default function WorkspaceDashboard({
     if (!selected) return;
     setError(null);
     try {
-      const channel = await createChannel(token, selected.id, newChannelName);
+      const channel = await createChannel(token, selected.id, newChannelName, {
+        type: newChannelType,
+        memberUsernames: newChannelType === "private" ? newChannelMemberUsernames : undefined,
+      });
       setChannels((prev) => [...prev, channel]);
       setNewChannelName("");
+      setNewChannelType("public");
+      setNewChannelMemberUsernames([]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "作成に失敗しました");
+    }
+  }
+
+  function toggleNewChannelMember(username: string) {
+    setNewChannelMemberUsernames((prev) =>
+      prev.includes(username) ? prev.filter((u) => u !== username) : [...prev, username],
+    );
+  }
+
+  async function handleDeleteChannel(channel: Channel) {
+    setError(null);
+    try {
+      await deleteChannel(token, channel.id);
+      setChannels((prev) => prev.filter((c) => c.id !== channel.id));
+      if (selectedChannel?.id === channel.id) setSelectedChannel(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "削除に失敗しました");
+    }
+  }
+
+  async function handleKickMember(member: Member) {
+    if (!selected) return;
+    setError(null);
+    try {
+      await kickMember(token, selected.id, member.id);
+      setMembers((prev) => prev.filter((m) => m.id !== member.id));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "キックに失敗しました");
     }
   }
 
@@ -153,7 +191,10 @@ export default function WorkspaceDashboard({
           <ul className="list-reset">
             {channels.map((c) => (
               <li key={c.id}>
-                <button onClick={() => setSelectedChannel(c)}># {c.name}</button>
+                <button onClick={() => setSelectedChannel(c)}>
+                  {c.type === "private" ? "🔒 " : "# "}
+                  {c.name}
+                </button>
               </li>
             ))}
           </ul>
@@ -169,12 +210,40 @@ export default function WorkspaceDashboard({
               required
             />
           </div>
+          <div className="field">
+            <label htmlFor="channelType">公開範囲</label>
+            <select
+              id="channelType"
+              value={newChannelType}
+              onChange={(e) => setNewChannelType(e.target.value as "public" | "private")}
+            >
+              <option value="public">パブリック</option>
+              <option value="private">プライベート</option>
+            </select>
+          </div>
+          {newChannelType === "private" && otherMembers.length > 0 && (
+            <fieldset className="field">
+              <legend>招待するメンバー</legend>
+              {otherMembers.map((m) => (
+                <label key={m.id} style={{ display: "block" }}>
+                  <input
+                    type="checkbox"
+                    checked={newChannelMemberUsernames.includes(m.username)}
+                    onChange={() => toggleNewChannelMember(m.username)}
+                  />
+                  {m.displayName}
+                </label>
+              ))}
+            </fieldset>
+          )}
           {error && (
             <p role="alert" className="error-text">
               {error}
             </p>
           )}
-          <button type="submit">パブリックチャンネルを作成</button>
+          <button type="submit">
+            {newChannelType === "private" ? "プライベートチャンネルを作成" : "パブリックチャンネルを作成"}
+          </button>
         </form>
 
         <div>
@@ -215,6 +284,42 @@ export default function WorkspaceDashboard({
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {selected.role === "owner" && (
+          <div>
+            <button onClick={() => setShowManage((v) => !v)} className="link-button">
+              ワークスペース管理
+            </button>
+            {showManage && (
+              <div className="card">
+                <h3 style={{ marginBottom: "0.5rem" }}>メンバー</h3>
+                <ul className="list-reset">
+                  {members.map((m) => (
+                    <li key={m.id}>
+                      {m.displayName}({m.role})
+                      {m.role !== "owner" && (
+                        <button onClick={() => handleKickMember(m)} className="link-button">
+                          キック
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <h3 style={{ marginBottom: "0.5rem" }}>チャンネル(削除)</h3>
+                <ul className="list-reset">
+                  {channels.map((c) => (
+                    <li key={c.id}>
+                      {c.name}
+                      <button onClick={() => handleDeleteChannel(c)} className="link-button">
+                        削除
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 
