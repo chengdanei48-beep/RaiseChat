@@ -20,6 +20,36 @@ export interface Channel {
   type: string;
 }
 
+export interface Profile {
+  id: string;
+  username: string;
+  displayName: string;
+  status: string | null;
+  avatarUrl: string | null;
+}
+
+export interface Member {
+  id: string;
+  username: string;
+  displayName: string;
+  status: string | null;
+  avatarUrl: string | null;
+  role: string;
+}
+
+export interface DmPartner {
+  id: string;
+  username: string;
+  displayName: string;
+}
+
+export interface DmChannel {
+  id: string;
+  workspaceId: string;
+  type: "dm";
+  partner: DmPartner | null;
+}
+
 export interface Message {
   id: string;
   channelId: string;
@@ -124,6 +154,52 @@ export async function fetchMessages(token: string, channelId: string): Promise<M
     { token },
   );
   return messages;
+}
+
+export async function fetchProfile(token: string): Promise<Profile> {
+  const { user } = await request<{ user: Profile }>("/api/users/me", { token });
+  return user;
+}
+
+export async function updateProfile(
+  token: string,
+  updates: { displayName?: string; status?: string; avatarUrl?: string },
+): Promise<Profile> {
+  const { user } = await request<{ user: Profile }>("/api/users/me", {
+    method: "PUT",
+    body: updates,
+    token,
+  });
+  return user;
+}
+
+export async function fetchMembers(token: string, workspaceId: string): Promise<Member[]> {
+  const { members } = await request<{ members: Member[] }>(
+    `/api/workspaces/${workspaceId}/members`,
+    { token },
+  );
+  return members;
+}
+
+export async function fetchDms(token: string, workspaceId: string): Promise<DmChannel[]> {
+  const { channels } = await request<{ channels: DmChannel[] }>(
+    `/api/dm?workspaceId=${workspaceId}`,
+    { token },
+  );
+  return channels;
+}
+
+export async function startDm(
+  token: string,
+  workspaceId: string,
+  userId: string,
+): Promise<DmChannel> {
+  const { channel } = await request<{ channel: DmChannel }>("/api/dm", {
+    method: "POST",
+    body: { workspaceId, userId },
+    token,
+  });
+  return channel;
 }
 
 export const SOCKET_URL = API_URL;

@@ -148,7 +148,10 @@ erDiagram
 | name | varchar(100) | not null | DMの場合は未使用(null許容) |
 | type | varchar(20) | not null | `public` / `private` / `dm` |
 | created_by | uuid | FK(users.id), not null | |
+| dm_key | varchar(73) | null可 | `type="dm"`のみ使用。2人のuser_idを昇順でソートして`:`で連結した文字列(例: `<小さいuuid>:<大きいuuid>`)。同じ2人のDMが重複作成されないよう一意制約の対象にする([F-006](features.md#f-006-ダイレクトメッセージdmshould)) |
 | created_at | timestamp | not null, default now() | |
+
+- `unique(workspace_id, dm_key)`(`dm_key`がnullの行同士は一意制約の対象外になるため、`public`/`private`チャンネルには影響しない)
 
 ### channel_members
 

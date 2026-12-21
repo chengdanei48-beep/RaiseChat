@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  isValidAvatarUrl,
   isValidChannelName,
   isValidDisplayName,
   isValidMessageContent,
   isValidPassword,
+  isValidStatus,
   isValidUsername,
   isValidWorkspaceName,
 } from "./validation.js";
@@ -147,5 +149,45 @@ describe("isValidMessageContent", () => {
 
   it("文字列以外は無効", () => {
     expect(isValidMessageContent(123)).toBe(false);
+  });
+});
+
+describe("isValidStatus", () => {
+  it("0文字(クリア)は有効", () => {
+    expect(isValidStatus("")).toBe(true);
+  });
+
+  it("50文字(上限境界)は有効", () => {
+    expect(isValidStatus("a".repeat(50))).toBe(true);
+  });
+
+  it("51文字(上限+1)は無効", () => {
+    expect(isValidStatus("a".repeat(51))).toBe(false);
+  });
+
+  it("文字列以外は無効", () => {
+    expect(isValidStatus(123)).toBe(false);
+  });
+});
+
+describe("isValidAvatarUrl", () => {
+  it("httpで始まるURLは有効", () => {
+    expect(isValidAvatarUrl("http://example.com/a.png")).toBe(true);
+  });
+
+  it("httpsで始まるURLは有効", () => {
+    expect(isValidAvatarUrl("https://example.com/a.png")).toBe(true);
+  });
+
+  it("スキームがない場合は無効", () => {
+    expect(isValidAvatarUrl("example.com/a.png")).toBe(false);
+  });
+
+  it("2049文字(上限+1)は無効", () => {
+    expect(isValidAvatarUrl(`https://example.com/${"a".repeat(2049)}`)).toBe(false);
+  });
+
+  it("文字列以外は無効", () => {
+    expect(isValidAvatarUrl(123)).toBe(false);
   });
 });
