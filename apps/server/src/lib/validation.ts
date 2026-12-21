@@ -25,3 +25,9 @@ export function isValidChannelName(name: unknown): name is string {
   if (typeof name !== "string") return false;
   return name.length >= 1 && name.length <= 100;
 }
+
+export function isValidMessageContent(content: unknown): content is string {
+  if (typeof content !== "string") return false;
+  const trimmed = content.trim();
+  return trimmed.length >= 1 && trimmed.length <= 4000;
+}

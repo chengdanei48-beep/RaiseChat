@@ -20,6 +20,16 @@ export interface Channel {
   type: string;
 }
 
+export interface Message {
+  id: string;
+  channelId: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  content: string;
+  createdAt: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -107,3 +117,13 @@ export async function createChannel(
   );
   return channel;
 }
+
+export async function fetchMessages(token: string, channelId: string): Promise<Message[]> {
+  const { messages } = await request<{ messages: Message[] }>(
+    `/api/channels/${channelId}/messages`,
+    { token },
+  );
+  return messages;
+}
+
+export const SOCKET_URL = API_URL;

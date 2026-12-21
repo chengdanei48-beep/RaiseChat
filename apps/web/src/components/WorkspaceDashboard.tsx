@@ -10,11 +10,13 @@ import {
   type Channel,
   type Workspace,
 } from "@/lib/api";
+import ChannelChat from "./ChannelChat";
 
 export default function WorkspaceDashboard({ token }: { token: string }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selected, setSelected] = useState<Workspace | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [newChannelName, setNewChannelName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +62,13 @@ export default function WorkspaceDashboard({ token }: { token: string }) {
   if (selected) {
     return (
       <section className="stack">
-        <button onClick={() => setSelected(null)} className="link-button">
+        <button
+          onClick={() => {
+            setSelected(null);
+            setSelectedChannel(null);
+          }}
+          className="link-button"
+        >
           ← ワークスペース一覧に戻る
         </button>
         <h2>{selected.name}</h2>
@@ -69,7 +77,9 @@ export default function WorkspaceDashboard({ token }: { token: string }) {
           <h3 style={{ marginBottom: "0.5rem" }}>チャンネル</h3>
           <ul className="list-reset">
             {channels.map((c) => (
-              <li key={c.id}># {c.name}</li>
+              <li key={c.id}>
+                <button onClick={() => setSelectedChannel(c)}># {c.name}</button>
+              </li>
             ))}
           </ul>
         </div>
@@ -91,6 +101,10 @@ export default function WorkspaceDashboard({ token }: { token: string }) {
           )}
           <button type="submit">パブリックチャンネルを作成</button>
         </form>
+
+        {selectedChannel && (
+          <ChannelChat key={selectedChannel.id} token={token} channel={selectedChannel} />
+        )}
       </section>
     );
   }

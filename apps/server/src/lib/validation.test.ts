@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isValidChannelName,
   isValidDisplayName,
+  isValidMessageContent,
   isValidPassword,
   isValidUsername,
   isValidWorkspaceName,
@@ -120,5 +121,31 @@ describe("isValidChannelName", () => {
 
   it("101文字(上限+1)は無効", () => {
     expect(isValidChannelName("a".repeat(101))).toBe(false);
+  });
+});
+
+describe("isValidMessageContent", () => {
+  it("0文字は無効", () => {
+    expect(isValidMessageContent("")).toBe(false);
+  });
+
+  it("空白のみは無効", () => {
+    expect(isValidMessageContent("   \n\t")).toBe(false);
+  });
+
+  it("1文字(下限境界)は有効", () => {
+    expect(isValidMessageContent("a")).toBe(true);
+  });
+
+  it("4000文字(上限境界)は有効", () => {
+    expect(isValidMessageContent("a".repeat(4000))).toBe(true);
+  });
+
+  it("4001文字(上限+1)は無効", () => {
+    expect(isValidMessageContent("a".repeat(4001))).toBe(false);
+  });
+
+  it("文字列以外は無効", () => {
+    expect(isValidMessageContent(123)).toBe(false);
   });
 });
