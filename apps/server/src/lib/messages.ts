@@ -3,10 +3,15 @@ import { prisma } from "./prisma.js";
 import { channelRoom, getIo } from "./socket.js";
 
 const messageWithUser = {
-  include: { user: true },
+  include: { user: true, reactions: true },
 } as const;
 
 type MessageWithUser = Prisma.MessageGetPayload<typeof messageWithUser>;
+
+export interface SerializedReaction {
+  emoji: string;
+  userIds: string[];
+}
 
 export interface SerializedMessage {
   id: string;
@@ -15,7 +20,22 @@ export interface SerializedMessage {
   username: string;
   displayName: string;
   content: string;
+  isEdited: boolean;
+  isDeleted: boolean;
   createdAt: string;
+  reactions: SerializedReaction[];
+}
+
+function summarizeReactions(reactions: { emoji: string; userId: string }[]): SerializedReaction[] {
+  const byEmoji = new Map<string, string[]>();
+  for (const r of reactions) {
+    const userIds = byEmoji.get(r.emoji) ?? [];
+    userIds.push(r.userId);
+    byEmoji.set(r.emoji, userIds);
+  }
+  return Array.from(byEmoji.entries())
+    .map(([emoji, userIds]) => ({ emoji, userIds }))
+    .sort((a, b) => a.emoji.localeCompare(b.emoji));
 }
 
 export function serializeMessage(message: MessageWithUser): SerializedMessage {
@@ -26,7 +46,10 @@ export function serializeMessage(message: MessageWithUser): SerializedMessage {
     username: message.user.username,
     displayName: message.user.displayName,
     content: message.content,
+    isEdited: message.isEdited,
+    isDeleted: message.isDeleted,
     createdAt: message.createdAt.toISOString(),
+    reactions: summarizeReactions(message.reactions),
   };
 }
 
@@ -37,7 +60,6 @@ export async function fetchMessages(
   const messages = await prisma.message.findMany({
     where: {
       channelId,
-      isDeleted: false,
       ...(options.before ? { createdAt: { lt: options.before } } : {}),
     },
     orderBy: { createdAt: "desc" },
@@ -46,6 +68,14 @@ export async function fetchMessages(
   });
 
   return messages.reverse().map(serializeMessage);
+}
+
+export async function findMessageById(messageId: string) {
+  return prisma.message.findUnique({ where: { id: messageId } });
+}
+
+function broadcastMessageUpdate(message: SerializedMessage) {
+  getIo()?.to(channelRoom(message.channelId)).emit("message:update", { message });
 }
 
 /**
@@ -68,6 +98,61 @@ export async function createMessage(params: {
 
   const serialized = serializeMessage(message);
   getIo()?.to(channelRoom(params.channelId)).emit("message:new", { message: serialized });
+
+  return serialized;
+}
+
+export async function updateMessageContent(
+  messageId: string,
+  content: string,
+): Promise<SerializedMessage> {
+  const message = await prisma.message.update({
+    where: { id: messageId },
+    data: { content, isEdited: true },
+    ...messageWithUser,
+  });
+
+  const serialized = serializeMessage(message);
+  broadcastMessageUpdate(serialized);
+  return serialized;
+}
+
+export async function softDeleteMessage(messageId: string): Promise<SerializedMessage> {
+  const message = await prisma.message.update({
+    where: { id: messageId },
+    data: { isDeleted: true },
+    ...messageWithUser,
+  });
+
+  const serialized = serializeMessage(message);
+  broadcastMessageUpdate(serialized);
+  return serialized;
+}
+
+/**
+ * 既に同じユーザー・同じ絵文字でリアクション済みなら削除(トグルオフ)、
+ * なければ追加する(トグルオン)。
+ */
+export async function toggleReaction(
+  channelId: string,
+  messageId: string,
+  userId: string,
+  emoji: string,
+): Promise<SerializedReaction[]> {
+  const existing = await prisma.reaction.findUnique({
+    where: { messageId_userId_emoji: { messageId, userId, emoji } },
+  });
+
+  if (existing) {
+    await prisma.reaction.delete({ where: { id: existing.id } });
+  } else {
+    await prisma.reaction.create({ data: { messageId, userId, emoji } });
+  }
+
+  const reactions = await prisma.reaction.findMany({ where: { messageId } });
+  const serialized = summarizeReactions(reactions);
+
+  getIo()?.to(channelRoom(channelId)).emit("reaction:add", { messageId, reactions: serialized });
 
   return serialized;
 }

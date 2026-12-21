@@ -174,7 +174,12 @@ export default function WorkspaceDashboard({
         )}
 
         {selectedChannel && (
-          <ChannelChat key={selectedChannel.id} token={token} channel={selectedChannel} />
+          <ChannelChat
+            key={selectedChannel.id}
+            token={token}
+            channel={selectedChannel}
+            currentUserId={currentUserId}
+          />
         )}
       </section>
     );

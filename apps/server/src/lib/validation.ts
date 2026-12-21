@@ -43,3 +43,8 @@ export function isValidAvatarUrl(avatarUrl: unknown): avatarUrl is string {
   if (typeof avatarUrl !== "string") return false;
   return avatarUrl.length <= 2048 && URL_PATTERN.test(avatarUrl);
 }
+
+export function isValidEmoji(emoji: unknown): emoji is string {
+  if (typeof emoji !== "string") return false;
+  return emoji.length >= 1 && emoji.length <= 20;
+}

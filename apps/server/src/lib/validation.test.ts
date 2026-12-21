@@ -3,6 +3,7 @@ import {
   isValidAvatarUrl,
   isValidChannelName,
   isValidDisplayName,
+  isValidEmoji,
   isValidMessageContent,
   isValidPassword,
   isValidStatus,
@@ -189,5 +190,27 @@ describe("isValidAvatarUrl", () => {
 
   it("文字列以外は無効", () => {
     expect(isValidAvatarUrl(123)).toBe(false);
+  });
+});
+
+describe("isValidEmoji", () => {
+  it("0文字は無効", () => {
+    expect(isValidEmoji("")).toBe(false);
+  });
+
+  it("1文字(下限境界)は有効", () => {
+    expect(isValidEmoji("👍")).toBe(true);
+  });
+
+  it("20文字(上限境界)は有効", () => {
+    expect(isValidEmoji("a".repeat(20))).toBe(true);
+  });
+
+  it("21文字(上限+1)は無効", () => {
+    expect(isValidEmoji("a".repeat(21))).toBe(false);
+  });
+
+  it("文字列以外は無効", () => {
+    expect(isValidEmoji(123)).toBe(false);
   });
 });
