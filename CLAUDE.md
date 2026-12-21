@@ -62,6 +62,8 @@ PRを出す前や、全体を点検するときは、次の2つを**両方**実�
 
 `npm run lint` / `npm run typecheck` / `npm run build` / `npm run test`(Vitest)が通ること(フロントエンド・APIサーバーの両方)。E2Eテスト(Playwright)は主要なユースケース・リアルタイム配信に関わる変更時に実行する。JWTシークレット・DB接続文字列・Cloudinary APIキー・`.env.local` を表示・コミット・送信しない。
 
+PR作成・push時には `.github/workflows/claude-code-review.yml` によりClaude Codeの自動レビュー(GitHub Actions、`claude-code-action`)がインラインコメントを投稿する。これは上記1・2の代わりにはならない補助的なチェックであり、1・2の実施を省略してよい理由にはしない。
+
 ## 動作確認でのサーバー起動(厳守)
 
 動作確認のためにサーバーを起動するときは、必ずアプリの既定ポートで起動する。ポートが競合しても、別のポートに逃げてはならない。
