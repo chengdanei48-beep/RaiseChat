@@ -92,3 +92,49 @@
 - `Authorization: Bearer <JWT>` を検証し、`req.user = { id, username }` を設定する
 - トークンの検証に失敗したら `401` を返す
 - 各フェーズの認可チェック(チャンネルメンバーか、ワークスペースオーナーか等)は、このミドルウェアで設定した`req.user.id`を使い、`docs/database.md`「認可方針」の通り個別のルートハンドラ/専用ミドルウェアで行う
+
+---
+
+## Phase 2: ワークスペース・パブリックチャンネルAPI
+
+### バリデーションルール
+
+- ワークスペース名(`name`): 1〜100文字(`workspaces.name varchar(100)` に合わせる)
+- チャンネル名(`name`): 1〜100文字(`channels.name varchar(100)` に合わせる)
+- チャンネル種別(`type`): このフェーズでは `"public"` のみ受け付ける([F-003](features.md#f-003-チャンネルの新規作成パブリックmust)。`private`は[F-011](features.md#f-011-プライベートチャンネル招待制should)(Phase 7)で対応)
+
+### ワークスペース認可ミドルウェア
+
+- パスパラメータ`:workspaceId`を使うエンドポイントで、リクエストのユーザーが`workspace_members`に存在するかを確認する
+- 存在しなければ`403`(メンバーでない)、ワークスペース自体が存在しなければ`404`を返す
+
+### POST /api/workspaces
+
+- 要認証
+- リクエスト: `{ "name": string }`
+- 処理: ワークスペースを作成し、作成者を`workspace_members`に`role="owner"`で登録する([F-002](features.md#f-002-ワークスペースの新規作成must))
+- レスポンス(201): `{ "workspace": { "id": uuid, "name": string, "ownerId": uuid } }`
+- エラー: `400`(名前のバリデーション)
+
+### GET /api/workspaces
+
+- 要認証
+- 処理: リクエストユーザーが`workspace_members`に存在するワークスペースの一覧を返す(S-002の「参加中のワークスペース一覧」)
+- レスポンス(200): `{ "workspaces": [{ "id": uuid, "name": string, "ownerId": uuid, "role": string }] }`
+
+### POST /api/workspaces/:workspaceId/channels
+
+- 要認証・要ワークスペースメンバー
+- リクエスト: `{ "name": string, "type": "public" }`
+- 処理: チャンネルを作成し、作成者を`channel_members`に登録する。パブリックチャンネルは「ワークスペース内の全メンバーが参加・閲覧できる」仕様([F-003](features.md#f-003-チャンネルの新規作成パブリックmust))のため、一覧取得時は`type="public"`であれば`channel_members`の有無を問わず返す(下記GET参照)
+- レスポンス(201): `{ "channel": { "id": uuid, "workspaceId": uuid, "name": string, "type": "public" } }`
+- エラー:
+  - `400`: 名前のバリデーション、または`type`が`"public"`以外
+  - `403`: ワークスペースのメンバーでない
+
+### GET /api/workspaces/:workspaceId/channels
+
+- 要認証・要ワークスペースメンバー
+- 処理: 当該ワークスペースの`type="public"`の全チャンネル、および(将来`private`が増えた際のため)リクエストユーザーが`channel_members`に存在するチャンネルを返す
+- レスポンス(200): `{ "channels": [{ "id": uuid, "workspaceId": uuid, "name": string, "type": string }] }`
+- エラー: `403`(ワークスペースのメンバーでない)

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ApiError, fetchMe, login, logout, register, type AuthUser } from "@/lib/api";
+import WorkspaceDashboard from "./WorkspaceDashboard";
 
 const TOKEN_STORAGE_KEY = "raisechat_token";
 
@@ -68,20 +69,24 @@ export default function AuthPage() {
     return null;
   }
 
-  if (user) {
+  if (user && token) {
     return (
-      <main style={{ maxWidth: 480, margin: "4rem auto", padding: "0 1rem" }}>
-        <h1>ようこそ、{user.displayName} さん</h1>
-        <p>ワークスペース機能は次のフェーズで実装予定です。</p>
-        <button onClick={handleLogout}>ログアウト</button>
+      <main className="page" style={{ maxWidth: 560 }}>
+        <div className="stack" style={{ marginBottom: "1.5rem" }}>
+          <h1>ようこそ、{user.displayName} さん</h1>
+          <button onClick={handleLogout} style={{ alignSelf: "flex-start" }}>
+            ログアウト
+          </button>
+        </div>
+        <WorkspaceDashboard token={token} />
       </main>
     );
   }
 
   return (
-    <main style={{ maxWidth: 360, margin: "4rem auto", padding: "0 1rem" }}>
-      <h1>RaiseChat</h1>
-      <div role="tablist" style={{ display: "flex", gap: "1rem", marginBottom: "1rem" }}>
+    <main className="page">
+      <h1 style={{ marginBottom: "1.5rem" }}>RaiseChat</h1>
+      <div role="tablist" className="tabs">
         <button
           type="button"
           role="tab"
@@ -100,8 +105,8 @@ export default function AuthPage() {
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
-        <div>
+      <form onSubmit={handleSubmit} className="card">
+        <div className="field">
           <label htmlFor="username">ユーザーID</label>
           <input
             id="username"
@@ -111,7 +116,7 @@ export default function AuthPage() {
             required
           />
         </div>
-        <div>
+        <div className="field">
           <label htmlFor="password">パスワード</label>
           <input
             id="password"
@@ -122,7 +127,11 @@ export default function AuthPage() {
             required
           />
         </div>
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p role="alert" className="error-text">
+            {error}
+          </p>
+        )}
         <button type="submit" disabled={isLoading}>
           {mode === "login" ? "ログイン" : "登録してログイン"}
         </button>

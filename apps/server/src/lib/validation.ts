@@ -15,3 +15,13 @@ export function isValidDisplayName(displayName: unknown): displayName is string 
   if (typeof displayName !== "string") return false;
   return displayName.length >= 1 && displayName.length <= 50;
 }
+
+export function isValidWorkspaceName(name: unknown): name is string {
+  if (typeof name !== "string") return false;
+  return name.length >= 1 && name.length <= 100;
+}
+
+export function isValidChannelName(name: unknown): name is string {
+  if (typeof name !== "string") return false;
+  return name.length >= 1 && name.length <= 100;
+}
