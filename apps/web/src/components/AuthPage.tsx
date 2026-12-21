@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ApiError, fetchMe, login, logout, register, type AuthUser } from "@/lib/api";
+import WorkspaceDashboard from "./WorkspaceDashboard";
 
 const TOKEN_STORAGE_KEY = "raisechat_token";
 
@@ -68,12 +69,12 @@ export default function AuthPage() {
     return null;
   }
 
-  if (user) {
+  if (user && token) {
     return (
       <main style={{ maxWidth: 480, margin: "4rem auto", padding: "0 1rem" }}>
         <h1>ようこそ、{user.displayName} さん</h1>
-        <p>ワークスペース機能は次のフェーズで実装予定です。</p>
         <button onClick={handleLogout}>ログアウト</button>
+        <WorkspaceDashboard token={token} />
       </main>
     );
   }

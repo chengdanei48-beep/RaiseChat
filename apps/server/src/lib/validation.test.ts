@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isValidDisplayName, isValidPassword, isValidUsername } from "./validation.js";
+import {
+  isValidChannelName,
+  isValidDisplayName,
+  isValidPassword,
+  isValidUsername,
+  isValidWorkspaceName,
+} from "./validation.js";
 
 describe("isValidUsername", () => {
   it("3文字未満は無効", () => {
@@ -74,5 +80,45 @@ describe("isValidDisplayName", () => {
 
   it("51文字(上限+1)は無効", () => {
     expect(isValidDisplayName("a".repeat(51))).toBe(false);
+  });
+});
+
+describe("isValidWorkspaceName", () => {
+  it("0文字は無効", () => {
+    expect(isValidWorkspaceName("")).toBe(false);
+  });
+
+  it("1文字(下限境界)は有効", () => {
+    expect(isValidWorkspaceName("a")).toBe(true);
+  });
+
+  it("100文字(上限境界)は有効", () => {
+    expect(isValidWorkspaceName("a".repeat(100))).toBe(true);
+  });
+
+  it("101文字(上限+1)は無効", () => {
+    expect(isValidWorkspaceName("a".repeat(101))).toBe(false);
+  });
+
+  it("文字列以外は無効", () => {
+    expect(isValidWorkspaceName(123)).toBe(false);
+  });
+});
+
+describe("isValidChannelName", () => {
+  it("0文字は無効", () => {
+    expect(isValidChannelName("")).toBe(false);
+  });
+
+  it("1文字(下限境界)は有効", () => {
+    expect(isValidChannelName("a")).toBe(true);
+  });
+
+  it("100文字(上限境界)は有効", () => {
+    expect(isValidChannelName("a".repeat(100))).toBe(true);
+  });
+
+  it("101文字(上限+1)は無効", () => {
+    expect(isValidChannelName("a".repeat(101))).toBe(false);
   });
 });

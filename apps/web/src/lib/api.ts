@@ -6,6 +6,20 @@ export interface AuthUser {
   displayName: string;
 }
 
+export interface Workspace {
+  id: string;
+  name: string;
+  ownerId: string;
+  role: string;
+}
+
+export interface Channel {
+  id: string;
+  workspaceId: string;
+  name: string;
+  type: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -15,12 +29,22 @@ export class ApiError extends Error {
   }
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+async function request<T>(
+  path: string,
+  options: { method?: string; body?: unknown; token?: string } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  if (options.token) headers["Authorization"] = `Bearer ${options.token}`;
+
   const res = await fetch(`${API_URL}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    method: options.method ?? "GET",
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
+
+  if (res.status === 204) return undefined as T;
+
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new ApiError(data?.error?.message ?? "リクエストに失敗しました", res.status);
@@ -29,33 +53,57 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 export function register(username: string, password: string) {
-  return postJson<{ user: AuthUser }>("/api/auth/register", { username, password });
+  return request<{ user: AuthUser }>("/api/auth/register", {
+    method: "POST",
+    body: { username, password },
+  });
 }
 
 export function login(username: string, password: string) {
-  return postJson<{ token: string; user: AuthUser }>("/api/auth/login", {
-    username,
-    password,
+  return request<{ token: string; user: AuthUser }>("/api/auth/login", {
+    method: "POST",
+    body: { username, password },
   });
 }
 
-export async function logout(token: string): Promise<void> {
-  const res = await fetch(`${API_URL}/api/auth/logout`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok && res.status !== 401) {
-    throw new ApiError("ログアウトに失敗しました", res.status);
-  }
+export function logout(token: string) {
+  return request<void>("/api/auth/logout", { method: "POST", token });
 }
 
 export async function fetchMe(token: string): Promise<AuthUser> {
-  const res = await fetch(`${API_URL}/api/auth/me`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(data?.error?.message ?? "取得に失敗しました", res.status);
-  }
-  return data.user as AuthUser;
+  const { user } = await request<{ user: AuthUser }>("/api/auth/me", { token });
+  return user;
+}
+
+export async function fetchWorkspaces(token: string): Promise<Workspace[]> {
+  const { workspaces } = await request<{ workspaces: Workspace[] }>("/api/workspaces", { token });
+  return workspaces;
+}
+
+export async function createWorkspace(token: string, name: string): Promise<Workspace> {
+  const { workspace } = await request<{ workspace: Omit<Workspace, "role"> }>(
+    "/api/workspaces",
+    { method: "POST", body: { name }, token },
+  );
+  return { ...workspace, role: "owner" };
+}
+
+export async function fetchChannels(token: string, workspaceId: string): Promise<Channel[]> {
+  const { channels } = await request<{ channels: Channel[] }>(
+    `/api/workspaces/${workspaceId}/channels`,
+    { token },
+  );
+  return channels;
+}
+
+export async function createChannel(
+  token: string,
+  workspaceId: string,
+  name: string,
+): Promise<Channel> {
+  const { channel } = await request<{ channel: Channel }>(
+    `/api/workspaces/${workspaceId}/channels`,
+    { method: "POST", body: { name, type: "public" }, token },
+  );
+  return channel;
 }
