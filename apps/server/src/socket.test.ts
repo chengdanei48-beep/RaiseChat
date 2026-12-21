@@ -151,3 +151,77 @@ describe("message:send / message:new", () => {
     expect(payload.code).toBe("FORBIDDEN");
   });
 });
+
+describe("thread:reply:send / thread:reply", () => {
+  it("返信がDBに保存され、同じチャンネルの参加者にthread:replyで配信され、親のmessage:updateも配信される", async () => {
+    const { token: senderToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(senderToken);
+    const { token: receiverToken, userId: receiverUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: {
+        workspaceId: (await prisma.channel.findUniqueOrThrow({ where: { id: channelId } }))
+          .workspaceId,
+        userId: receiverUserId,
+        role: "member",
+      },
+    });
+
+    const sender = connectClient(senderToken);
+    const receiver = connectClient(receiverToken);
+    await Promise.all([waitForConnect(sender), waitForConnect(receiver)]);
+
+    receiver.emit("channel:join", { channelId });
+    sender.emit("channel:join", { channelId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const parentCreated = new Promise<{ message: { id: string } }>((resolve) => {
+      receiver.once("message:new", resolve);
+    });
+    sender.emit("message:send", { channelId, content: "親メッセージ" });
+    const { message: parent } = await parentCreated;
+
+    const replyReceived = new Promise<{ message: { content: string; parentMessageId: string } }>(
+      (resolve) => {
+        receiver.once("thread:reply", resolve);
+      },
+    );
+    const parentUpdateReceived = new Promise<{ message: { id: string; replyCount: number } }>(
+      (resolve) => {
+        receiver.once("message:update", resolve);
+      },
+    );
+
+    sender.emit("thread:reply:send", {
+      channelId,
+      parentMessageId: parent.id,
+      content: "返信テスト",
+    });
+
+    const replyPayload = await replyReceived;
+    expect(replyPayload.message).toMatchObject({ content: "返信テスト", parentMessageId: parent.id });
+
+    const updatePayload = await parentUpdateReceived;
+    expect(updatePayload.message).toMatchObject({ id: parent.id, replyCount: 1 });
+  });
+
+  it("返信先が存在しない場合はerrorイベントが届く", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const client = connectClient(token);
+    await waitForConnect(client);
+
+    const errorPayload = new Promise<{ code: string }>((resolve) => {
+      client.once("error", resolve);
+    });
+
+    client.emit("thread:reply:send", {
+      channelId,
+      parentMessageId: randomUUID(),
+      content: "返信テスト",
+    });
+
+    const payload = await errorPayload;
+    expect(payload.code).toBe("NOT_FOUND");
+  });
+});

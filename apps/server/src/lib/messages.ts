@@ -4,7 +4,7 @@ import { channelRoom, getIo } from "./socket.js";
 import { saveMentionsForMessage } from "./mentions.js";
 
 const messageWithUser = {
-  include: { user: true, reactions: true },
+  include: { user: true, reactions: true, _count: { select: { replies: true } } },
 } as const;
 
 type MessageWithUser = Prisma.MessageGetPayload<typeof messageWithUser>;
@@ -25,6 +25,8 @@ export interface SerializedMessage {
   isDeleted: boolean;
   createdAt: string;
   reactions: SerializedReaction[];
+  parentMessageId: string | null;
+  replyCount: number;
 }
 
 function summarizeReactions(reactions: { emoji: string; userId: string }[]): SerializedReaction[] {
@@ -51,6 +53,8 @@ export function serializeMessage(message: MessageWithUser): SerializedMessage {
     isDeleted: message.isDeleted,
     createdAt: message.createdAt.toISOString(),
     reactions: summarizeReactions(message.reactions),
+    parentMessageId: message.parentMessageId,
+    replyCount: message._count.replies,
   };
 }
 
@@ -58,9 +62,11 @@ export async function fetchMessages(
   channelId: string,
   options: { before?: Date; after?: Date; limit: number },
 ): Promise<SerializedMessage[]> {
+  // スレッド返信(parentMessageIdがnullでないもの)はチャンネル本体の一覧には含めない
+  // (返信件数のみreplyCountで表示し、本文はスレッドパネル用のAPIで取得する。docs/api.md Phase 8参照)
   if (options.after) {
     const messages = await prisma.message.findMany({
-      where: { channelId, createdAt: { gt: options.after } },
+      where: { channelId, parentMessageId: null, createdAt: { gt: options.after } },
       orderBy: { createdAt: "asc" },
       take: options.limit,
       ...messageWithUser,
@@ -71,6 +77,7 @@ export async function fetchMessages(
   const messages = await prisma.message.findMany({
     where: {
       channelId,
+      parentMessageId: null,
       ...(options.before ? { createdAt: { lt: options.before } } : {}),
     },
     orderBy: { createdAt: "desc" },
@@ -81,8 +88,51 @@ export async function fetchMessages(
   return messages.reverse().map(serializeMessage);
 }
 
+export async function fetchReplies(parentMessageId: string): Promise<SerializedMessage[]> {
+  const replies = await prisma.message.findMany({
+    where: { parentMessageId },
+    orderBy: { createdAt: "asc" },
+    ...messageWithUser,
+  });
+  return replies.map(serializeMessage);
+}
+
 export async function findMessageById(messageId: string) {
   return prisma.message.findUnique({ where: { id: messageId } });
+}
+
+export async function fetchSerializedMessageById(
+  messageId: string,
+): Promise<SerializedMessage | null> {
+  const message = await prisma.message.findUnique({ where: { id: messageId }, ...messageWithUser });
+  return message ? serializeMessage(message) : null;
+}
+
+export type ReplyTargetResult =
+  | { ok: true }
+  | { ok: false; status: 404 | 400; code: "NOT_FOUND" | "INVALID_INPUT"; message: string };
+
+/**
+ * スレッド返信の送信先(:parentId)が、同じチャンネルに属するトップレベルの
+ * メッセージであることを確認する(スレッドは1階層のみ、docs/api.md Phase 8参照)。
+ */
+export async function validateReplyTarget(
+  channelId: string,
+  parentMessageId: string,
+): Promise<ReplyTargetResult> {
+  const parent = await findMessageById(parentMessageId);
+  if (!parent || parent.channelId !== channelId) {
+    return { ok: false, status: 404, code: "NOT_FOUND", message: "親メッセージが見つかりません" };
+  }
+  if (parent.parentMessageId !== null) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_INPUT",
+      message: "返信に対して返信することはできません",
+    };
+  }
+  return { ok: true };
 }
 
 function broadcastMessageUpdate(message: SerializedMessage) {
@@ -90,25 +140,40 @@ function broadcastMessageUpdate(message: SerializedMessage) {
 }
 
 /**
- * メッセージを保存し、Socket.ioサーバーが起動していればチャンネルルームへ配信する
+ * メッセージ(トップレベル、またはparentMessageId指定時はスレッド返信)を保存し、
+ * Socket.ioサーバーが起動していればチャンネルルームへ配信する
  * (REST/Socket.ioのどちらから送信された場合でも共通の処理にする)。
  */
 export async function createMessage(params: {
   channelId: string;
   userId: string;
   content: string;
+  parentMessageId?: string;
 }): Promise<SerializedMessage> {
   const message = await prisma.message.create({
     data: {
       channelId: params.channelId,
       userId: params.userId,
       content: params.content,
+      parentMessageId: params.parentMessageId,
     },
     ...messageWithUser,
   });
 
   const serialized = serializeMessage(message);
-  getIo()?.to(channelRoom(params.channelId)).emit("message:new", { message: serialized });
+
+  if (serialized.parentMessageId) {
+    getIo()?.to(channelRoom(params.channelId)).emit("thread:reply", { message: serialized });
+
+    // チャンネル本体に表示する親メッセージのreplyCountをリアルタイムに更新する
+    const parent = await prisma.message.findUnique({
+      where: { id: serialized.parentMessageId },
+      ...messageWithUser,
+    });
+    if (parent) broadcastMessageUpdate(serializeMessage(parent));
+  } else {
+    getIo()?.to(channelRoom(params.channelId)).emit("message:new", { message: serialized });
+  }
 
   // メンション保存の失敗で、既に保存・配信済みの送信自体を失敗扱いにしない
   try {

@@ -1,7 +1,7 @@
 import type { Server, Socket } from "socket.io";
 import { verifyAuthToken, type AuthTokenPayload } from "./lib/jwt.js";
 import { getChannelAccess } from "./lib/channelAccess.js";
-import { createMessage } from "./lib/messages.js";
+import { createMessage, validateReplyTarget } from "./lib/messages.js";
 import { isValidMessageContent } from "./lib/validation.js";
 import { channelRoom } from "./lib/socket.js";
 
@@ -56,5 +56,33 @@ export function registerSocketHandlers(io: Server) {
 
       await createMessage({ channelId, userId: getUser(socket).id, content });
     });
+
+    socket.on(
+      "thread:reply:send",
+      async (payload: { channelId?: unknown; parentMessageId?: unknown; content?: unknown }) => {
+        const channelId = String(payload?.channelId ?? "");
+        const parentMessageId = String(payload?.parentMessageId ?? "");
+        const content = payload?.content;
+
+        const result = await getChannelAccess(getUser(socket).id, channelId);
+        if (!result.ok) {
+          emitError(socket, result.code, result.message);
+          return;
+        }
+
+        if (!isValidMessageContent(content)) {
+          emitError(socket, "INVALID_INPUT", "本文の形式が不正です");
+          return;
+        }
+
+        const target = await validateReplyTarget(channelId, parentMessageId);
+        if (!target.ok) {
+          emitError(socket, target.code, target.message);
+          return;
+        }
+
+        await createMessage({ channelId, userId: getUser(socket).id, content, parentMessageId });
+      },
+    );
   });
 }

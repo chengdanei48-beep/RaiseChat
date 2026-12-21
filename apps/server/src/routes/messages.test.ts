@@ -242,4 +242,182 @@ describe("GET /api/channels/:channelId/messages", () => {
 
     expect(res.status).toBe(400);
   });
+
+  it("スレッド返信は一覧に含まれず、親メッセージのreplyCountに反映される", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const parent = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "親メッセージ" });
+
+    await request(app)
+      .post(`/api/channels/${channelId}/messages/${parent.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "返信1" });
+
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.messages).toHaveLength(1);
+    expect(res.body.messages[0]).toMatchObject({ content: "親メッセージ", replyCount: 1 });
+  });
+});
+
+describe("GET /api/channels/:channelId/messages/:parentId/replies", () => {
+  it("親メッセージと返信一覧を時系列順に取得できる", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const parent = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "親メッセージ" });
+    const parentId = parent.body.message.id as string;
+
+    await request(app)
+      .post(`/api/channels/${channelId}/messages/${parentId}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "返信1" });
+    await request(app)
+      .post(`/api/channels/${channelId}/messages/${parentId}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "返信2" });
+
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages/${parentId}/replies`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.parentMessage).toMatchObject({ id: parentId, replyCount: 2 });
+    expect(res.body.replies.map((r: { content: string }) => r.content)).toEqual([
+      "返信1",
+      "返信2",
+    ]);
+  });
+
+  it("親メッセージ自身が返信の場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const parent = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "親メッセージ" });
+    const reply = await request(app)
+      .post(`/api/channels/${channelId}/messages/${parent.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "返信1" });
+
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages/${reply.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(400);
+  });
+
+  it("存在しない親メッセージの場合は404", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages/${randomUUID()}/replies`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(404);
+  });
+
+  it("ワークスペースのメンバーでない場合は403", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(ownerToken);
+    const parent = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ content: "親メッセージ" });
+
+    const { token: otherToken } = await registerAndLogin();
+    const res = await request(app)
+      .get(`/api/channels/${channelId}/messages/${parent.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${otherToken}`);
+
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("POST /api/channels/:channelId/messages/:parentId/replies", () => {
+  it("返信を送信してDBに保存できる", async () => {
+    const { token, userId } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+    const parent = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "親メッセージ" });
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages/${parent.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "返信本文" });
+
+    expect(res.status).toBe(201);
+    expect(res.body.message).toMatchObject({
+      channelId,
+      userId,
+      content: "返信本文",
+      parentMessageId: parent.body.message.id,
+    });
+
+    const saved = await prisma.message.findUnique({ where: { id: res.body.message.id } });
+    expect(saved?.parentMessageId).toBe(parent.body.message.id);
+  });
+
+  it("返信への返信は400", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+    const parent = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "親メッセージ" });
+    const reply = await request(app)
+      .post(`/api/channels/${channelId}/messages/${parent.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "返信1" });
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages/${reply.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "返信への返信" });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("本文が空の場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+    const parent = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "親メッセージ" });
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages/${parent.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "" });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("存在しない親メッセージの場合は404", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages/${randomUUID()}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "返信" });
+
+    expect(res.status).toBe(404);
+  });
 });

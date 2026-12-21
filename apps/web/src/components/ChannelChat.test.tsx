@@ -340,4 +340,114 @@ describe("ChannelChat", () => {
     expect(await screen.findByText("自分が投稿したメッセージではありません")).toBeInTheDocument();
     expect(screen.getByText("こんにちは")).toBeInTheDocument();
   });
+
+  it("返信件数が1件以上の場合はメッセージ一覧に件数が表示される", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage({ replyCount: 2 })] }));
+
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+
+    expect(await screen.findByText("返信2件")).toBeInTheDocument();
+  });
+
+  it("スレッドで返信をクリックするとスレッドパネルが開き、返信一覧を取得して表示する", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          parentMessage: buildMessage({ replyCount: 1 }),
+          replies: [buildMessage({ id: "r1", content: "返信本文", parentMessageId: "m1" })],
+        }),
+      );
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    await user.click(screen.getByRole("button", { name: "スレッドで返信" }));
+
+    expect(await screen.findByLabelText("スレッドパネル")).toBeInTheDocument();
+    expect(await screen.findByText("返信本文")).toBeInTheDocument();
+  });
+
+  it("スレッドパネルから返信を送信するとthread:reply:sendイベントが発行される", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, { parentMessage: buildMessage(), replies: [] }),
+      );
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    await user.click(screen.getByRole("button", { name: "スレッドで返信" }));
+    await screen.findByLabelText("スレッドパネル");
+
+    const replyInput = screen.getByLabelText("返信");
+    await user.type(replyInput, "返信テスト");
+    await user.click(screen.getByRole("button", { name: "返信を送信" }));
+
+    expect(emit).toHaveBeenCalledWith("thread:reply:send", {
+      channelId: "c1",
+      parentMessageId: "m1",
+      content: "返信テスト",
+    });
+    expect(replyInput).toHaveValue("");
+  });
+
+  it("thread:replyイベントを受信すると、開いているスレッドに返信が追加される", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, { parentMessage: buildMessage(), replies: [] }),
+      );
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    await user.click(screen.getByRole("button", { name: "スレッドで返信" }));
+    await screen.findByLabelText("スレッドパネル");
+
+    handlers["thread:reply"]?.({
+      message: buildMessage({ id: "r1", content: "リアルタイム返信", parentMessageId: "m1" }),
+    });
+
+    expect(await screen.findByText("リアルタイム返信")).toBeInTheDocument();
+  });
+
+  it("閉じるボタンでスレッドパネルを閉じられる", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { messages: [buildMessage()] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, { parentMessage: buildMessage(), replies: [] }),
+      );
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+    await screen.findByText("こんにちは");
+
+    await user.click(screen.getByRole("button", { name: "スレッドで返信" }));
+    await screen.findByLabelText("スレッドパネル");
+
+    await user.click(screen.getByRole("button", { name: "閉じる" }));
+
+    expect(screen.queryByLabelText("スレッドパネル")).not.toBeInTheDocument();
+  });
 });

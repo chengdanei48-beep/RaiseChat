@@ -33,8 +33,9 @@
 | 6 | `POST /api/invitations/:id/accept` | 招待承諾 | [詳細](#post-apiinvitationsidaccept) |
 | 7 | `DELETE /api/workspaces/:workspaceId/members/:userId` | メンバーキック | [詳細](#delete-apiworkspacesworkspaceidmembersuserid) |
 | 7 | `DELETE /api/channels/:channelId` | チャンネル削除 | [詳細](#delete-apichannelschannelid) |
-| 8 | `POST /api/channels/:channelId/messages/:parentId/replies` | スレッド返信 | Phase 8で記載 |
-| 8 | `POST /api/attachments` | ファイル添付(Cloudinaryアップロード) | Phase 8で記載 |
+| 8 | `GET /api/channels/:channelId/messages/:parentId/replies` | スレッド返信一覧取得 | [詳細](#get-apichannelschannelidmessagesparentidreplies) |
+| 8 | `POST /api/channels/:channelId/messages/:parentId/replies` | スレッド返信送信 | [詳細](#post-apichannelschannelidmessagesparentidreplies) |
+| 8 | `POST /api/attachments` | ファイル添付(Cloudinaryアップロード) | Phase 8bで記載(Cloudinary認証情報の設定後に別PRで対応) |
 | 9 | `GET /api/search` | メッセージ検索 | Phase 9で記載 |
 
 ## Socket.ioイベント一覧(骨子)
@@ -46,6 +47,8 @@
 | 3 | `message:new` | server→client | チャンネル内に新着メッセージを配信([詳細](#socketioイベント詳細)) |
 | 5 | `message:update` | server→client | メッセージ編集・削除をチャンネル内に配信([詳細](#socketioイベント詳細-phase-5)) |
 | 5 | `reaction:add` | server→client | リアクションの追加・削除をチャンネル内に配信([詳細](#socketioイベント詳細-phase-5)) |
+| 8 | `thread:reply:send` | client→server | スレッド返信を送信([詳細](#socketioイベント詳細-phase-8)) |
+| 8 | `thread:reply` | server→client | チャンネル内にスレッド返信を配信([詳細](#socketioイベント詳細-phase-8)) |
 | 9 | `notification:new` | server→client | メンション・未読通知を該当ユーザーに配信 |
 
 ## 共通仕様
@@ -352,3 +355,61 @@ Phase 3で定義した形式にフィールドを追加する。`GET/POST /api/c
 - 処理: `:channelId`が存在するか確認する(`404`)。リクエストユーザーが当該チャンネルが属するワークスペースの`role="owner"`であることを確認する(チャンネルの種別・作成者は問わない)。確認後、チャンネルを削除する(`channel_members`・`messages`等は`on delete cascade`で連動削除される)
 - レスポンス(200): `{ "channel": { "id": uuid } }`
 - エラー: `403`(リクエストユーザーが当該ワークスペースのオーナーでない)、`404`(チャンネル不存在)
+
+---
+
+## Phase 8: スレッド機能(F-013) + マークダウン記法(F-014)
+
+ファイル添付(F-015)はCloudinary認証情報の設定後、別PR(Phase 8b)で対応する。
+
+### スレッドの制約
+
+- スレッド返信は1階層のみとする(返信への返信は不可)。`:parentId`が指すメッセージ自身が既に`parent_message_id`を持つ(=返信である)場合は`400`を返す
+- `Messageオブジェクトの形式`(下記)に`parentMessageId`(返信の場合のみ非null)・`replyCount`(トップレベルメッセージのみ、返信数)を追加する
+- チャンネル本体のメッセージ一覧(`GET /api/channels/:channelId/messages`)は、トップレベルのメッセージ(`parent_message_id IS NULL`)のみを返す(返信件数は`replyCount`で表示、[F-013](features.md#f-013-スレッド返信機能could)の事後条件)。返信本文の一覧はスレッドパネル用の下記エンドポイントで別途取得する
+
+### Messageオブジェクトの形式(Phase 8での追加フィールド)
+
+```json
+{
+  "id": "uuid",
+  "channelId": "uuid",
+  "userId": "uuid",
+  "username": "string",
+  "displayName": "string",
+  "content": "string",
+  "isEdited": false,
+  "isDeleted": false,
+  "createdAt": "ISO8601",
+  "reactions": [],
+  "parentMessageId": "uuid | null",
+  "replyCount": 0
+}
+```
+
+### GET /api/channels/:channelId/messages/:parentId/replies
+
+- 要認証・要チャンネル認可(Phase 3のチャンネル認可ミドルウェアと同じ基準)
+- 処理: `:parentId`のメッセージが存在し、当該チャンネルに属し、かつトップレベル(`parent_message_id IS NULL`)であることを確認する。確認後、`parent_message_id = :parentId`の返信を`created_at`昇順で全件返す
+- レスポンス(200): `{ "parentMessage": Message, "replies": [Message, ...] }`
+- エラー: `404`(親メッセージ不存在、または当該チャンネルに属さない)、`400`(`:parentId`が指すメッセージ自身が返信である場合)
+
+### POST /api/channels/:channelId/messages/:parentId/replies
+
+- 要認証・要チャンネル認可
+- リクエスト: `{ "content": string }`(バリデーションはPhase 3の本文バリデーションと同じ)
+- 処理: `:parentId`の検証は上記GETと同じ。検証後、`parent_message_id = :parentId`でメッセージを作成する。メンション抽出・保存(Phase 6)は返信にも適用する
+- 配信: Socket.ioの`thread:reply`イベントで返信をチャンネルルームに配信し、あわせて親メッセージの`replyCount`更新を`message:update`イベントで配信する(チャンネル本体表示の返信件数をリアルタイムに更新するため)
+- レスポンス(201): `{ "message": Message }`
+- エラー: `400`(本文のバリデーション、または`:parentId`が返信を指す)、`404`(親メッセージ不存在、または当該チャンネルに属さない)
+
+### Socket.ioイベント詳細(Phase 8)
+
+- `thread:reply:send`(client→server): `{ "channelId": string, "parentMessageId": string, "content": string }`。処理内容は`POST .../replies`と同じ(チャンネル認可・`:parentId`検証・本文バリデーション)。エラー時は既存の`error`イベント(`{ "code": string, "message": string }`)を返す
+- `thread:reply`(server→client): `{ "message": Message }`。返信が作成されたチャンネルのルームに配信する
+- 返信作成時は`message:update`(Phase 5)も使って親メッセージ(更新後の`replyCount`を含む)をチャンネルルームに配信する
+
+### マークダウンレンダリング(F-014)
+
+- サーバー側では本文をそのまま(マークダウン記法を含むプレーンテキストとして)保存・送信する。変換・サニタイズは行わない
+- フロントエンド側で表示時にのみ[react-markdown](tech-stack.md)でレンダリングする(太字・箇条書き・コードブロック等)。`dangerouslySetInnerHTML`を使わず、既定で生HTMLを解釈しないため、メッセージ本文に含まれるHTML/スクリプトはエスケープされプレーンテキストとして表示される(XSS対策)
