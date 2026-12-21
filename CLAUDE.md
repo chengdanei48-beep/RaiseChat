@@ -55,7 +55,10 @@ mainから直接作業しない。必ずIssueに対応する専用ブランチ�
 
 ## 品質レビュー
 
-PRを出す前や、全体を点検するときは、スキル `quality-review`(`.claude/skills/quality-review/SKILL.md`)のチェックリストに沿って確認する。**変更した範囲ごとに、PR を出す前に必ず実施する。** 結果は PR 本文に書く。
+PRを出す前や、全体を点検するときは、次の2つを**両方**実施する。**変更した範囲ごとに、PR を出す前に必ず実施する。** 結果(チェック済み項目・見つかった問題と対応)は PR 本文に書く。
+
+1. スキル `quality-review`(`.claude/skills/quality-review/SKILL.md`)で、本プロジェクト固有のチェックリスト(docsとの整合性・認可・開発フロー・動作確認)を確認する。
+2. 組み込みスキル `/code-review`(目安: `medium` 以上)で、一般的なバグ・CLAUDE.md違反を検出する。
 
 `npm run lint` / `npm run typecheck` / `npm run build` / `npm run test`(Vitest)が通ること(フロントエンド・APIサーバーの両方)。E2Eテスト(Playwright)は主要なユースケース・リアルタイム配信に関わる変更時に実行する。JWTシークレット・DB接続文字列・Cloudinary APIキー・`.env.local` を表示・コミット・送信しない。
 
@@ -79,8 +82,11 @@ PostgreSQLはクラウド上の無料枠(Neon等)を使うため、ローカル�
 3. 同じアプリのサーバーがすでに既定ポートで動いている場合も、最新のコードを反映するため、停止して起動し直す。
 4. 停止したプロセス(PID・コマンドライン)は、作業報告でユーザーに伝える。
 5. 起動後は、両方のポートで応答することを確認する(例: `http://localhost:3000/`、`http://localhost:4000/health`等)。
+6. `npm run dev`(`tsx watch`等、終了しない常駐コマンド)をBashツールでフォアグラウンド実行しない。ツールのタイムアウト等で最上位プロセスだけが終了させられても、Windowsでは `bash → cmd.exe → node` のような多段の子プロセスに終了シグナルが伝播せず、孫プロセスがポートを掴んだまま孤児化して残ることがある(実際にこれが原因でポート4000の残留が繰り返し発生した)。動作確認でサーバーを立てる場合は、Playwrightの`webServer`設定に任せるか、`run_in_background`で起動し作業終了時に明示的に(下記のツリーキルで)停止する。
 
 ### ポートを使っているプロセスの停止(PowerShell)
+
+`Stop-Process` はターゲットPIDのみを止め、子プロセス(`cmd.exe`経由で起動された孫プロセス等)が残ることがあるため、**必ずツリーキル(`taskkill /T`)を使う。**
 
 ```powershell
 foreach ($port in 3000, 4000) {
@@ -88,7 +94,7 @@ foreach ($port in 3000, 4000) {
           Select-Object -ExpandProperty OwningProcess -Unique
   foreach ($p in $pids) {
     Get-CimInstance Win32_Process -Filter "ProcessId=$p" | Select-Object ProcessId, Name, CommandLine  # 報告用に控える
-    Stop-Process -Id $p -Force
+    taskkill /PID $p /T /F
   }
 }
 ```
