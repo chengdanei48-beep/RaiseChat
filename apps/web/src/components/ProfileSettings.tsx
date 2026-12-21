@@ -14,6 +14,7 @@ export default function ProfileSettings({
   const [displayName, setDisplayName] = useState("");
   const [status, setStatus] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
+  const [avatarPreviewOk, setAvatarPreviewOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -24,6 +25,7 @@ export default function ProfileSettings({
         setDisplayName(p.displayName);
         setStatus(p.status ?? "");
         setAvatarUrl(p.avatarUrl ?? "");
+        setAvatarPreviewOk(false);
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
   }, [token]);
@@ -80,9 +82,23 @@ export default function ProfileSettings({
           <input
             id="avatarUrl"
             value={avatarUrl}
-            onChange={(e) => setAvatarUrl(e.target.value)}
+            onChange={(e) => {
+              setAvatarUrl(e.target.value);
+              setAvatarPreviewOk(false);
+            }}
             placeholder="https://..."
           />
+          {avatarUrl && (
+            // eslint-disable-next-line @next/next/no-img-element -- 外部URLのプレビューのためnext/imageのドメイン許可設定は不要にする
+            <img
+              src={avatarUrl}
+              alt="アバタープレビュー"
+              className="avatar-preview"
+              style={{ display: avatarPreviewOk ? "block" : "none" }}
+              onLoad={() => setAvatarPreviewOk(true)}
+              onError={() => setAvatarPreviewOk(false)}
+            />
+          )}
         </div>
         {error && (
           <p role="alert" className="error-text">

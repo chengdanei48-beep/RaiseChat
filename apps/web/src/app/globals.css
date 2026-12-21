@@ -102,6 +102,15 @@ a {
   opacity: 0.8;
 }
 
+.avatar-preview {
+  width: 64px;
+  height: 64px;
+  margin-top: 0.4rem;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid #d9d9d9;
+}
+
 input {
   padding: 0.55rem 0.7rem;
   border: 1px solid #d9d9d9;
