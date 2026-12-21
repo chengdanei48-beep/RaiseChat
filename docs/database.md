@@ -222,6 +222,8 @@ erDiagram
 | status | varchar(20) | not null, default 'pending' | `pending` / `accepted` |
 | created_at | timestamp | not null, default now() | |
 
+- `unique(workspace_id, invited_username) where status = 'pending'`(部分一意インデックス。同じワークスペース・招待先ユーザー名への`pending`招待の重複作成を防ぐ。`accepted`の古い行は対象外とすることで、メンバーが後で抜けた場合などの再招待を妨げない)
+
 ## 認可方針(共通)
 
 Supabase RLSのようなDBレベルの行制御は使わず、**アプリ(Express)側のミドルウェアで認可チェック**を行う方針とする。

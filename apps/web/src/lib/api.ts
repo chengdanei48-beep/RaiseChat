@@ -50,6 +50,16 @@ export interface DmChannel {
   partner: DmPartner | null;
 }
 
+export interface Invitation {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  invitedBy: string;
+  invitedByUsername: string;
+  status: string;
+  createdAt: string;
+}
+
 export interface Reaction {
   emoji: string;
   userIds: string[];
@@ -225,6 +235,33 @@ export async function startDm(
     token,
   });
   return channel;
+}
+
+export async function sendInvitation(
+  token: string,
+  workspaceId: string,
+  invitedUsername: string,
+): Promise<void> {
+  await request("/api/invitations", {
+    method: "POST",
+    body: { workspaceId, invitedUsername },
+    token,
+  });
+}
+
+export async function fetchInvitations(token: string): Promise<Invitation[]> {
+  const { invitations } = await request<{ invitations: Invitation[] }>("/api/invitations", {
+    token,
+  });
+  return invitations;
+}
+
+export async function acceptInvitation(token: string, invitationId: string): Promise<Workspace> {
+  const { workspace } = await request<{ workspace: Workspace }>(
+    `/api/invitations/${invitationId}/accept`,
+    { method: "POST", token },
+  );
+  return workspace;
 }
 
 export async function editMessage(
