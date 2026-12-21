@@ -6,16 +6,39 @@ import {
   createChannel,
   createWorkspace,
   fetchChannels,
+  fetchDms,
+  fetchMembers,
   fetchWorkspaces,
+  startDm,
   type Channel,
+  type DmChannel,
+  type Member,
   type Workspace,
 } from "@/lib/api";
 import ChannelChat from "./ChannelChat";
 
-export default function WorkspaceDashboard({ token }: { token: string }) {
+type DmWithPartner = DmChannel & { partner: NonNullable<DmChannel["partner"]> };
+
+function hasPartner(dm: DmChannel): dm is DmWithPartner {
+  return dm.partner !== null;
+}
+
+function dmToChannel(dm: DmWithPartner): Channel {
+  return { id: dm.id, workspaceId: dm.workspaceId, name: dm.partner.displayName, type: "dm" };
+}
+
+export default function WorkspaceDashboard({
+  token,
+  currentUserId,
+}: {
+  token: string;
+  currentUserId: string;
+}) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selected, setSelected] = useState<Workspace | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [dms, setDms] = useState<DmChannel[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
   const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [newChannelName, setNewChannelName] = useState("");
@@ -31,6 +54,12 @@ export default function WorkspaceDashboard({ token }: { token: string }) {
     if (!selected) return;
     fetchChannels(token, selected.id)
       .then(setChannels)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
+    fetchDms(token, selected.id)
+      .then(setDms)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
+    fetchMembers(token, selected.id)
+      .then(setMembers)
       .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
   }, [token, selected]);
 
@@ -59,7 +88,21 @@ export default function WorkspaceDashboard({ token }: { token: string }) {
     }
   }
 
+  async function handleStartDm(userId: string) {
+    if (!selected) return;
+    setError(null);
+    try {
+      const dm = await startDm(token, selected.id, userId);
+      setDms((prev) => (prev.some((d) => d.id === dm.id) ? prev : [...prev, dm]));
+      if (hasPartner(dm)) setSelectedChannel(dmToChannel(dm));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "DMの開始に失敗しました");
+    }
+  }
+
   if (selected) {
+    const otherMembers = members.filter((m) => m.id !== currentUserId);
+
     return (
       <section className="stack">
         <button
@@ -101,6 +144,34 @@ export default function WorkspaceDashboard({ token }: { token: string }) {
           )}
           <button type="submit">パブリックチャンネルを作成</button>
         </form>
+
+        <div>
+          <h3 style={{ marginBottom: "0.5rem" }}>ダイレクトメッセージ</h3>
+          <ul className="list-reset">
+            {dms
+              .filter(hasPartner)
+              .map((dm) => (
+                <li key={dm.id}>
+                  <button onClick={() => setSelectedChannel(dmToChannel(dm))}>
+                    {dm.partner.displayName}
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+
+        {otherMembers.length > 0 && (
+          <div>
+            <h3 style={{ marginBottom: "0.5rem" }}>メンバー(DMを開始)</h3>
+            <ul className="list-reset">
+              {otherMembers.map((m) => (
+                <li key={m.id}>
+                  <button onClick={() => handleStartDm(m.id)}>{m.displayName}</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {selectedChannel && (
           <ChannelChat key={selectedChannel.id} token={token} channel={selectedChannel} />

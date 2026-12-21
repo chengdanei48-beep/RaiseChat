@@ -82,12 +82,33 @@ workspacesRouter.post("/:workspaceId/channels", requireWorkspaceMember, async (r
   });
 });
 
+workspacesRouter.get("/:workspaceId/members", requireWorkspaceMember, async (req, res) => {
+  const workspaceId = String(req.params.workspaceId);
+
+  const members = await prisma.workspaceMember.findMany({
+    where: { workspaceId },
+    include: { user: true },
+  });
+
+  res.status(200).json({
+    members: members.map((m) => ({
+      id: m.user.id,
+      username: m.user.username,
+      displayName: m.user.displayName,
+      status: m.user.status,
+      avatarUrl: m.user.avatarUrl,
+      role: m.role,
+    })),
+  });
+});
+
 workspacesRouter.get("/:workspaceId/channels", requireWorkspaceMember, async (req, res) => {
   const workspaceId = String(req.params.workspaceId);
 
   const channels = await prisma.channel.findMany({
     where: {
       workspaceId,
+      type: { not: "dm" },
       OR: [{ type: "public" }, { members: { some: { userId: req.user!.id } } }],
     },
   });

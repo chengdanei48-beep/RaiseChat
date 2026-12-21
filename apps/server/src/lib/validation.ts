@@ -31,3 +31,15 @@ export function isValidMessageContent(content: unknown): content is string {
   const trimmed = content.trim();
   return trimmed.length >= 1 && trimmed.length <= 4000;
 }
+
+export function isValidStatus(status: unknown): status is string {
+  if (typeof status !== "string") return false;
+  return status.length <= 50;
+}
+
+const URL_PATTERN = /^https?:\/\/.+/;
+
+export function isValidAvatarUrl(avatarUrl: unknown): avatarUrl is string {
+  if (typeof avatarUrl !== "string") return false;
+  return avatarUrl.length <= 2048 && URL_PATTERN.test(avatarUrl);
+}

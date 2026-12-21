@@ -20,8 +20,11 @@
 | 2 | `GET /api/workspaces/:workspaceId/channels` | チャンネル一覧 | Phase 2で記載 |
 | 3 | `GET /api/channels/:channelId/messages` | メッセージ履歴取得 | [詳細](#get-apichannelschannelidmessages) |
 | 3 | `POST /api/channels/:channelId/messages` | メッセージ送信 | [詳細](#post-apichannelschannelidmessages) |
-| 4 | `PUT /api/users/me` | プロフィール更新 | Phase 4で記載 |
-| 4 | `POST /api/dm` | DM開始(既存DM再利用) | Phase 4で記載 |
+| 4 | `GET /api/users/me` | 自分のプロフィール取得(S-006の「現在のプロフィール」表示用) | [詳細](#get-apiusersme) |
+| 4 | `PUT /api/users/me` | プロフィール更新 | [詳細](#put-apiusersme) |
+| 4 | `GET /api/workspaces/:workspaceId/members` | ワークスペースメンバー一覧(DM相手選択用) | [詳細](#get-apiworkspacesworkspaceidmembers) |
+| 4 | `POST /api/dm` | DM開始(既存DM再利用) | [詳細](#post-apidm) |
+| 4 | `GET /api/dm` | 参加中のDM一覧 | [詳細](#get-apidm) |
 | 5 | `PUT /api/messages/:id` | メッセージ編集 | Phase 5で記載 |
 | 5 | `DELETE /api/messages/:id` | メッセージ削除 | Phase 5で記載 |
 | 5 | `POST /api/messages/:id/reactions` | リアクション追加/トグル | Phase 5で記載 |
@@ -177,3 +180,59 @@
 - `channel:join`(client→server): `{ "channelId": uuid }`。チャンネル認可ミドルウェアと同じチェックを行い、通過すれば`channel:<channelId>`ルームに`socket.join`する。失敗時は`error`イベントで`{ "code": string, "message": string }`を返す
 - `message:send`(client→server): `{ "channelId": uuid, "content": string }`。POST /api/channels/:channelId/messagesと同じ検証・保存処理を行う。失敗時は`error`イベントで`{ "code": string, "message": string }`を送信者にのみ返す
 - `message:new`(server→client): `channel:<channelId>`ルームに対して、保存したメッセージ(`POST`のレスポンスと同じ形式の`message`オブジェクト)をブロードキャストする
+
+---
+
+## Phase 4: プロフィール設定・ダイレクトメッセージ(DM)
+
+### バリデーションルール
+
+- `displayName`: 1〜50文字(Phase 1と同じ、`users.display_name varchar(50)`)
+- `status`: 0〜50文字(空文字・未指定でステータスをクリアできる。`users.status varchar(50)`)
+- `avatarUrl`: 空文字・未指定でクリア可能。指定する場合は`http://`または`https://`で始まる2048文字以内の文字列([F-015](features.md#f-015-画像動画ファイルの添付could)(Phase 8)でCloudinaryアップロードのエンドポイントを実装するまでは、クライアントが別途取得したURL文字列をそのまま設定する暫定仕様とする)
+
+### GET /api/users/me
+
+- 要認証
+- 処理: 自分のプロフィールを返す(S-006の「現在のプロフィール」表示用)
+- レスポンス(200): `{ "user": { "id": uuid, "username": string, "displayName": string, "status": string | null, "avatarUrl": string | null } }`
+
+### PUT /api/users/me
+
+- 要認証
+- リクエスト: `{ "displayName"?: string, "status"?: string | null, "avatarUrl"?: string | null }`(指定したフィールドのみ更新する)
+- 処理: 自分のプロフィールを更新する([F-005](features.md#f-005-プロフィール設定should))
+- レスポンス(200): `{ "user": { "id": uuid, "username": string, "displayName": string, "status": string | null, "avatarUrl": string | null } }`
+- エラー: `400`(いずれかのフィールドがバリデーションルールを満たさない)
+
+### GET /api/workspaces/:workspaceId/members
+
+- 要認証・要ワークスペースメンバー
+- 処理: 当該ワークスペースの`workspace_members`一覧をユーザー情報付きで返す(S-003のDM相手選択に使う)
+- レスポンス(200): `{ "members": [{ "id": uuid, "username": string, "displayName": string, "status": string | null, "avatarUrl": string | null, "role": string }] }`
+- エラー: `403`(ワークスペースのメンバーでない)
+
+### DMのモデル化
+
+- DMは`channels.type = "dm"`、`name = null`の2人用チャンネルとして表現する([F-006](features.md#f-006-ダイレクトメッセージdmshould))。`channel_members`に2人を登録する
+- 同じワークスペース内で同じ2人の`type="dm"`チャンネルが既にあれば、それを再利用し新規作成しない
+- チャンネルアクセス認可は既存の「チャンネル認可ミドルウェア」(Phase 3)で`type != "public"`のため`channel_members`の有無を見る分岐がそのまま適用される
+
+### POST /api/dm
+
+- 要認証・要ワークスペースメンバー
+- リクエスト: `{ "workspaceId": uuid, "userId": uuid }`(`userId`はDM相手)
+- 処理: `workspaceId`内に自分と`userId`の2人だけの`type="dm"`チャンネルが既にあればそれを返し、なければ新規作成する
+- レスポンス(200 既存を再利用 / 201 新規作成): `{ "channel": { "id": uuid, "workspaceId": uuid, "type": "dm", "partner": { "id": uuid, "username": string, "displayName": string } } }`
+- エラー:
+  - `400`: `userId`が自分自身を指している
+  - `403`: 自分または相手が`workspaceId`のメンバーでない
+  - `404`: `userId`のユーザーが存在しない
+
+### GET /api/dm
+
+- 要認証
+- クエリ: `workspaceId`(必須)
+- 処理: 自分が参加している当該ワークスペースの`type="dm"`チャンネルを一覧で返す(S-003の「DM一覧」)
+- レスポンス(200): `{ "channels": [{ "id": uuid, "workspaceId": uuid, "type": "dm", "partner": { "id": uuid, "username": string, "displayName": string } }] }`
+- エラー: `403`(ワークスペースのメンバーでない)

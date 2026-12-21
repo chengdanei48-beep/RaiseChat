@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, fetchMe, login, logout, register, type AuthUser } from "@/lib/api";
 import WorkspaceDashboard from "./WorkspaceDashboard";
+import ProfileSettings from "./ProfileSettings";
 
 const TOKEN_STORAGE_KEY = "raisechat_token";
 
@@ -17,6 +18,7 @@ export default function AuthPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isRestoring, setIsRestoring] = useState(true);
+  const [showProfile, setShowProfile] = useState(false);
 
   useEffect(() => {
     async function restoreSession() {
@@ -74,11 +76,21 @@ export default function AuthPage() {
       <main className="page" style={{ maxWidth: 560 }}>
         <div className="stack" style={{ marginBottom: "1.5rem" }}>
           <h1>ようこそ、{user.displayName} さん</h1>
-          <button onClick={handleLogout} style={{ alignSelf: "flex-start" }}>
-            ログアウト
-          </button>
+          <div>
+            <button onClick={() => setShowProfile((v) => !v)}>
+              {showProfile ? "チャンネルに戻る" : "プロフィール設定"}
+            </button>{" "}
+            <button onClick={handleLogout}>ログアウト</button>
+          </div>
         </div>
-        <WorkspaceDashboard token={token} />
+        {showProfile ? (
+          <ProfileSettings
+            token={token}
+            onUpdated={(profile) => setUser((prev) => (prev ? { ...prev, ...profile } : prev))}
+          />
+        ) : (
+          <WorkspaceDashboard token={token} currentUserId={user.id} />
+        )}
       </main>
     );
   }

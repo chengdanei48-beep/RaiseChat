@@ -188,3 +188,44 @@ describe("GET /api/workspaces/:workspaceId/channels", () => {
     expect(res.body.channels.some((c: { name: string }) => c.name === "general")).toBe(true);
   });
 });
+
+describe("GET /api/workspaces/:workspaceId/members", () => {
+  it("ワークスペースのメンバー一覧を取得できる", async () => {
+    const { token: ownerToken, userId: ownerUserId } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "メンバー一覧テスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+    const workspaceId = wsRes.body.workspace.id;
+
+    const { userId: memberUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: { workspaceId, userId: memberUserId, role: "member" },
+    });
+
+    const res = await request(app)
+      .get(`/api/workspaces/${workspaceId}/members`)
+      .set("Authorization", `Bearer ${ownerToken}`);
+
+    expect(res.status).toBe(200);
+    const ids = res.body.members.map((m: { id: string }) => m.id);
+    expect(ids).toEqual(expect.arrayContaining([ownerUserId, memberUserId]));
+  });
+
+  it("ワークスペースのメンバーでない場合は403", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "メンバー一覧403テスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+
+    const { token: otherToken } = await registerAndLogin();
+    const res = await request(app)
+      .get(`/api/workspaces/${wsRes.body.workspace.id}/members`)
+      .set("Authorization", `Bearer ${otherToken}`);
+
+    expect(res.status).toBe(403);
+  });
+});

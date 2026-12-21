@@ -65,6 +65,7 @@ model Channel {
   name        String?  @db.VarChar(100)
   type        String   @db.VarChar(20)
   createdBy   String   @map("created_by") @db.Uuid
+  dmKey       String?  @map("dm_key") @db.VarChar(73)
   createdAt   DateTime @default(now()) @map("created_at")
 
   workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -72,6 +73,7 @@ model Channel {
   members   ChannelMember[]
   messages  Message[]
 
+  @@unique([workspaceId, dmKey])
   @@map("channels")
 }
 

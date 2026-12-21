@@ -3,6 +3,8 @@ import cors from "cors";
 import { authRouter } from "./routes/auth.js";
 import { workspacesRouter } from "./routes/workspaces.js";
 import { messagesRouter } from "./routes/messages.js";
+import { usersRouter } from "./routes/users.js";
+import { dmRouter } from "./routes/dm.js";
 
 export function createApp() {
   const app = express();
@@ -15,8 +17,10 @@ export function createApp() {
   });
 
   app.use("/api/auth", authRouter);
+  app.use("/api/users", usersRouter);
   app.use("/api/workspaces", workspacesRouter);
   app.use("/api/channels/:channelId/messages", messagesRouter);
+  app.use("/api/dm", dmRouter);
 
   return app;
 }
