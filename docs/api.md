@@ -31,8 +31,8 @@
 | 6 | `POST /api/invitations` | 招待発行 | [詳細](#post-apiinvitations) |
 | 6 | `GET /api/invitations` | 自分宛ての招待一覧(承諾待ち) | [詳細](#get-apiinvitations) |
 | 6 | `POST /api/invitations/:id/accept` | 招待承諾 | [詳細](#post-apiinvitationsidaccept) |
-| 7 | `DELETE /api/workspaces/:workspaceId/members/:userId` | メンバーキック | Phase 7で記載 |
-| 7 | `DELETE /api/channels/:channelId` | チャンネル削除 | Phase 7で記載 |
+| 7 | `DELETE /api/workspaces/:workspaceId/members/:userId` | メンバーキック | [詳細](#delete-apiworkspacesworkspaceidmembersuserid) |
+| 7 | `DELETE /api/channels/:channelId` | チャンネル削除 | [詳細](#delete-apichannelschannelid) |
 | 8 | `POST /api/channels/:channelId/messages/:parentId/replies` | スレッド返信 | Phase 8で記載 |
 | 8 | `POST /api/attachments` | ファイル添付(Cloudinaryアップロード) | Phase 8で記載 |
 | 9 | `GET /api/search` | メッセージ検索 | Phase 9で記載 |
@@ -105,7 +105,7 @@
 
 - ワークスペース名(`name`): 1〜100文字(`workspaces.name varchar(100)` に合わせる)
 - チャンネル名(`name`): 1〜100文字(`channels.name varchar(100)` に合わせる)
-- チャンネル種別(`type`): このフェーズでは `"public"` のみ受け付ける([F-003](features.md#f-003-チャンネルの新規作成パブリックmust)。`private`は[F-011](features.md#f-011-プライベートチャンネル招待制should)(Phase 7)で対応)
+- チャンネル種別(`type`): このフェーズでは `"public"` のみ受け付ける([F-003](features.md#f-003-チャンネルの新規作成パブリックmust)。`private`は[F-011](features.md#f-011-プライベートチャンネル招待制should)(Phase 7)で対応、下記参照)
 
 ### ワークスペース認可ミドルウェア
 
@@ -129,17 +129,17 @@
 ### POST /api/workspaces/:workspaceId/channels
 
 - 要認証・要ワークスペースメンバー
-- リクエスト: `{ "name": string, "type": "public" }`
-- 処理: チャンネルを作成し、作成者を`channel_members`に登録する。パブリックチャンネルは「ワークスペース内の全メンバーが参加・閲覧できる」仕様([F-003](features.md#f-003-チャンネルの新規作成パブリックmust))のため、一覧取得時は`type="public"`であれば`channel_members`の有無を問わず返す(下記GET参照)
-- レスポンス(201): `{ "channel": { "id": uuid, "workspaceId": uuid, "name": string, "type": "public" } }`
+- リクエスト: `{ "name": string, "type": "public" | "private", "memberUsernames"?: string[] }`(`memberUsernames`は`type="private"`のときのみ使用。Phase 7で`private`・`memberUsernames`に対応、[F-011](features.md#f-011-プライベートチャンネル招待制should))
+- 処理: チャンネルを作成し、作成者を`channel_members`に登録する。パブリックチャンネルは「ワークスペース内の全メンバーが参加・閲覧できる」仕様([F-003](features.md#f-003-チャンネルの新規作成パブリックmust))のため、一覧取得時は`type="public"`であれば`channel_members`の有無を問わず返す(下記GET参照)。プライベートチャンネルの場合、`memberUsernames`で指定された各ユーザー名を解決し、ワークスペースメンバーであることを確認した上で、作成者とあわせて`channel_members`に登録する(それ以外のメンバーは参加・閲覧できない)
+- レスポンス(201): `{ "channel": { "id": uuid, "workspaceId": uuid, "name": string, "type": string } }`
 - エラー:
-  - `400`: 名前のバリデーション、または`type`が`"public"`以外
+  - `400`: 名前のバリデーション、`type`が`"public"`/`"private"`以外、または`memberUsernames`に実在しないユーザー名・ワークスペースメンバーでないユーザー名が含まれる
   - `403`: ワークスペースのメンバーでない
 
 ### GET /api/workspaces/:workspaceId/channels
 
 - 要認証・要ワークスペースメンバー
-- 処理: 当該ワークスペースの`type="public"`の全チャンネル、および(将来`private`が増えた際のため)リクエストユーザーが`channel_members`に存在するチャンネルを返す
+- 処理: 当該ワークスペースの`type="public"`の全チャンネル、および`type="private"`のうちリクエストユーザーが`channel_members`に存在するチャンネルを返す(招待されていないプライベートチャンネルは一覧に出ない、[F-011](features.md#f-011-プライベートチャンネル招待制should)の事後条件)
 - レスポンス(200): `{ "channels": [{ "id": uuid, "workspaceId": uuid, "name": string, "type": string }] }`
 - エラー: `403`(ワークスペースのメンバーでない)
 
@@ -223,7 +223,7 @@
 
 - 要認証・要ワークスペースメンバー
 - リクエスト: `{ "workspaceId": uuid, "userId": uuid }`(`userId`はDM相手)
-- 処理: `workspaceId`内に自分と`userId`の2人だけの`type="dm"`チャンネルが既にあればそれを返し、なければ新規作成する
+- 処理: `workspaceId`内に自分と`userId`の2人だけの`type="dm"`チャンネルが既にあればそれを返し、なければ新規作成する。既存チャンネルを再利用する場合、両者の`channel_members`行が無ければ復元する(Phase 7のキック→再招待後にDMを開き直すケースでチャンネルメンバーが欠けたままにならないようにするため、[F-012](features.md#f-012-管理者権限オーナーshould)関連)
 - レスポンス(200 既存を再利用 / 201 新規作成): `{ "channel": { "id": uuid, "workspaceId": uuid, "type": "dm", "partner": { "id": uuid, "username": string, "displayName": string } } }`
 - エラー:
   - `400`: `userId`が自分自身を指している
@@ -332,3 +332,23 @@ Phase 3で定義した形式にフィールドを追加する。`GET/POST /api/c
 - 処理: `:id`の招待が存在するか確認する(`404`)。招待の`invited_username`がリクエストユーザーの`username`と一致するか確認する(`403`)。`status`が`pending`であることを確認する(`409`、既に`accepted`の場合)。確認後、ワークスペースメンバー(`workspace_members`、`role="member"`)に追加し、招待の`status`を`accepted`にする(同時承諾のレースは`workspace_members`の`unique(workspace_id, user_id)`制約で防ぎ、重複作成時は既存メンバーシップを結果として扱う)
 - レスポンス(200): `{ "workspace": { "id": uuid, "name": string, "ownerId": uuid, "role": "member" } }`
 - エラー: `403`(`invited_username`がリクエストユーザーと不一致)、`404`(招待不存在)、`409`(既に`accepted`)
+
+---
+
+## Phase 7: プライベートチャンネル(F-011) + 管理者権限(F-012)
+
+権限デシジョンテーブルは[docs/database.md「権限デシジョンテーブル」](database.md#権限デシジョンテーブルphase-7-f-012)を参照。
+
+### DELETE /api/workspaces/:workspaceId/members/:userId
+
+- 要認証・要ワークスペースメンバー
+- 処理: リクエストユーザーが当該ワークスペースの`role="owner"`であることを確認する。対象`:userId`が当該ワークスペースのメンバーであることを確認する。対象がオーナー自身(`role="owner"`)の場合は拒否する。確認後、対象ユーザーの`workspace_members`の行を削除し、あわせて当該ワークスペース配下の全チャンネルの`channel_members`からも対象ユーザーの行を削除する(プライベートチャンネルへのアクセス権を残さないため、[F-012](features.md#f-012-管理者権限オーナーshould)の事後条件)
+- レスポンス(200): `{ "workspaceId": uuid, "userId": uuid }`
+- エラー: `403`(リクエストユーザーがオーナーでない、または対象がオーナー自身)、`404`(ワークスペース不存在、または対象ユーザーが当該ワークスペースのメンバーでない)
+
+### DELETE /api/channels/:channelId
+
+- 要認証
+- 処理: `:channelId`が存在するか確認する(`404`)。リクエストユーザーが当該チャンネルが属するワークスペースの`role="owner"`であることを確認する(チャンネルの種別・作成者は問わない)。確認後、チャンネルを削除する(`channel_members`・`messages`等は`on delete cascade`で連動削除される)
+- レスポンス(200): `{ "channel": { "id": uuid } }`
+- エラー: `403`(リクエストユーザーが当該ワークスペースのオーナーでない)、`404`(チャンネル不存在)

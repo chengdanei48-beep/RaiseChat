@@ -203,4 +203,110 @@ describe("WorkspaceDashboard", () => {
     expect(await screen.findByRole("button", { name: "招待された団体" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "承諾" })).not.toBeInTheDocument();
   });
+
+  it("プライベートチャンネルを作成すると、選択したメンバーのusernameが送信される", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, { workspaces: [{ id: "w1", name: "テスト団", ownerId: "u1", role: "owner" }] }),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          members: [
+            { id: "u1", username: "me", displayName: "自分", status: null, avatarUrl: null, role: "owner" },
+            {
+              id: "u2",
+              username: "bob",
+              displayName: "ボブ",
+              status: null,
+              avatarUrl: null,
+              role: "member",
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(201, { channel: { id: "c3", workspaceId: "w1", name: "secret", type: "private" } }),
+      );
+    global.fetch = fetchMock;
+
+    const user = userEvent.setup();
+    render(<WorkspaceDashboard token="tok" currentUserId="u1" />);
+
+    await user.click(await screen.findByRole("button", { name: "テスト団" }));
+    await screen.findByLabelText("チャンネル名");
+    await user.type(screen.getByLabelText("チャンネル名"), "secret");
+    await user.selectOptions(screen.getByLabelText("公開範囲"), "private");
+    await user.click(await screen.findByRole("checkbox", { name: "ボブ" }));
+    await user.click(screen.getByRole("button", { name: "プライベートチャンネルを作成" }));
+
+    expect(await screen.findByText("🔒 secret")).toBeInTheDocument();
+    const lastCall = fetchMock.mock.calls.at(-1)!;
+    const body = JSON.parse(lastCall[1].body);
+    expect(body).toEqual({ name: "secret", type: "private", memberUsernames: ["bob"] });
+  });
+
+  it("オーナーはワークスペース管理パネルからメンバーをキックできる", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, { workspaces: [{ id: "w1", name: "テスト団", ownerId: "u1", role: "owner" }] }),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          members: [
+            { id: "u1", username: "me", displayName: "自分", status: null, avatarUrl: null, role: "owner" },
+            {
+              id: "u2",
+              username: "bob",
+              displayName: "ボブ",
+              status: null,
+              avatarUrl: null,
+              role: "member",
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, { workspaceId: "w1", userId: "u2" }));
+
+    const user = userEvent.setup();
+    render(<WorkspaceDashboard token="tok" currentUserId="u1" />);
+
+    await user.click(await screen.findByRole("button", { name: "テスト団" }));
+    await user.click(await screen.findByRole("button", { name: "ワークスペース管理" }));
+    await user.click(await screen.findByRole("button", { name: "キック" }));
+
+    expect(screen.queryByText("ボブ(member)")).not.toBeInTheDocument();
+  });
+
+  it("オーナーはワークスペース管理パネルからチャンネルを削除できる", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, { workspaces: [{ id: "w1", name: "テスト団", ownerId: "u1", role: "owner" }] }),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, { invitations: [] }))
+      .mockResolvedValueOnce(
+        jsonResponse(200, { channels: [{ id: "c1", workspaceId: "w1", name: "general", type: "public" }] }),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, { channels: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { members: [] }))
+      .mockResolvedValueOnce(jsonResponse(200, { channel: { id: "c1" } }));
+
+    const user = userEvent.setup();
+    render(<WorkspaceDashboard token="tok" currentUserId="u1" />);
+
+    await user.click(await screen.findByRole("button", { name: "テスト団" }));
+    await screen.findByText("# general");
+    await user.click(await screen.findByRole("button", { name: "ワークスペース管理" }));
+    await user.click(screen.getByRole("button", { name: "削除" }));
+
+    expect(screen.queryByText("# general")).not.toBeInTheDocument();
+  });
 });

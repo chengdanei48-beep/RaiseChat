@@ -22,6 +22,18 @@ function isUniqueConstraintViolation(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 }
 
+async function restoreDmMembers(channelId: string, userIds: string[]): Promise<void> {
+  await Promise.all(
+    userIds.map((userId) =>
+      prisma.channelMember.upsert({
+        where: { channelId_userId: { channelId, userId } },
+        update: {},
+        create: { channelId, userId },
+      }),
+    ),
+  );
+}
+
 dmRouter.post("/", async (req, res) => {
   const { workspaceId, userId: otherUserId } = req.body ?? {};
 
@@ -64,6 +76,9 @@ dmRouter.post("/", async (req, res) => {
     where: { workspaceId_dmKey: { workspaceId, dmKey } },
   });
   if (existing) {
+    // キック後の再招待等でchannel_membersの行が失われている場合に備え、
+    // 既存DMを再利用する際は両者のchannel_membersを復元する
+    await restoreDmMembers(existing.id, [req.user!.id, otherUserId]);
     res.status(200).json({
       channel: { id: existing.id, workspaceId, type: "dm", partner: serializePartner(otherUser) },
     });
@@ -91,6 +106,7 @@ dmRouter.post("/", async (req, res) => {
     const raceWinner = await prisma.channel.findUniqueOrThrow({
       where: { workspaceId_dmKey: { workspaceId, dmKey } },
     });
+    await restoreDmMembers(raceWinner.id, [req.user!.id, otherUserId]);
     res.status(200).json({
       channel: {
         id: raceWinner.id,

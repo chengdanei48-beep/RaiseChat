@@ -158,12 +158,29 @@ export async function createChannel(
   token: string,
   workspaceId: string,
   name: string,
+  options: { type?: "public" | "private"; memberUsernames?: string[] } = {},
 ): Promise<Channel> {
+  const { type = "public", memberUsernames } = options;
   const { channel } = await request<{ channel: Channel }>(
     `/api/workspaces/${workspaceId}/channels`,
-    { method: "POST", body: { name, type: "public" }, token },
+    { method: "POST", body: { name, type, memberUsernames }, token },
   );
   return channel;
+}
+
+export async function deleteChannel(token: string, channelId: string): Promise<void> {
+  await request(`/api/channels/${channelId}`, { method: "DELETE", token });
+}
+
+export async function kickMember(
+  token: string,
+  workspaceId: string,
+  userId: string,
+): Promise<void> {
+  await request(`/api/workspaces/${workspaceId}/members/${userId}`, {
+    method: "DELETE",
+    token,
+  });
 }
 
 export async function fetchMessages(

@@ -26,6 +26,10 @@ export function isValidChannelName(name: unknown): name is string {
   return name.length >= 1 && name.length <= 100;
 }
 
+export function isValidChannelType(type: unknown): type is "public" | "private" {
+  return type === "public" || type === "private";
+}
+
 export function isValidMessageContent(content: unknown): content is string {
   if (typeof content !== "string") return false;
   const trimmed = content.trim();
