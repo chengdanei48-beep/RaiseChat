@@ -25,6 +25,7 @@ function buildMessage(overrides: Partial<Record<string, unknown>> = {}) {
     isDeleted: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     reactions: [],
+    attachments: [],
     ...overrides,
   };
 }
@@ -339,6 +340,101 @@ describe("ChannelChat", () => {
 
     expect(await screen.findByText("自分が投稿したメッセージではありません")).toBeInTheDocument();
     expect(screen.getByText("こんにちは")).toBeInTheDocument();
+  });
+
+  it("画像を添付したメッセージはimgタグで表示される(F-015)", async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse(200, {
+        messages: [
+          buildMessage({
+            content: "",
+            attachments: [
+              { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "image" },
+            ],
+          }),
+        ],
+      }),
+    );
+
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+    await screen.findByLabelText("メッセージ");
+    handlers["connect"]?.(undefined);
+
+    const img = await screen.findByAltText("添付画像");
+    expect(img).toHaveAttribute(
+      "src",
+      "https://res.cloudinary.com/demo/image/upload/v1/sample.png",
+    );
+  });
+
+  it("ファイルを選択して送信すると、アップロード後に添付付きでmessage:sendイベントが発行される", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse(201, {
+        attachment: { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "image" },
+      }),
+    );
+    global.fetch = fetchMock;
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+
+    const fileInput = await screen.findByLabelText("ファイルを添付(画像・動画、10MBまで)");
+    const file = new File(["dummy"], "sample.png", { type: "image/png" });
+    await user.upload(fileInput, file);
+    await screen.findByText("添付済み");
+
+    await user.click(screen.getByRole("button", { name: "送信" }));
+
+    await waitFor(() =>
+      expect(emit).toHaveBeenCalledWith("message:send", {
+        channelId: "c1",
+        content: "",
+        attachment: { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "image" },
+      }),
+    );
+  });
+
+  it("アップロード済みの添付でメッセージ送信が失敗した場合、添付情報を失わず再送信できる", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(201, {
+          attachment: { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "image" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(403, { error: { message: "このチャンネルにアクセスできません" } }),
+      );
+    global.fetch = fetchMock;
+    mockConnected = false;
+
+    const user = userEvent.setup();
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+
+    const fileInput = await screen.findByLabelText("ファイルを添付(画像・動画、10MBまで)");
+    const file = new File(["dummy"], "sample.png", { type: "image/png" });
+    await user.upload(fileInput, file);
+    await screen.findByText("添付済み");
+
+    await user.click(screen.getByRole("button", { name: "送信" }));
+
+    expect(await screen.findByText("このチャンネルにアクセスできません")).toBeInTheDocument();
+    expect(await screen.findByText("添付済み")).toBeInTheDocument();
+  });
+
+  it("画像・動画以外のファイルを選択するとエラーを表示しアップロードしない", async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(200, { messages: [] }));
+
+    // accept属性によるブラウザ側のフィルタリングを無効にし、クライアント側バリデーションを検証する
+    const user = userEvent.setup({ applyAccept: false });
+    render(<ChannelChat token="tok" channel={channel} currentUserId="u1" />);
+
+    const fileInput = await screen.findByLabelText("ファイルを添付(画像・動画、10MBまで)");
+    const file = new File(["dummy"], "sample.pdf", { type: "application/pdf" });
+    await user.upload(fileInput, file);
+
+    expect(await screen.findByText("画像・動画ファイルのみ添付できます")).toBeInTheDocument();
+    expect(emit).not.toHaveBeenCalledWith("message:send", expect.anything());
   });
 
   it("返信件数が1件以上の場合はメッセージ一覧に件数が表示される", async () => {

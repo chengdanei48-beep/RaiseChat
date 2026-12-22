@@ -172,3 +172,11 @@ button:disabled {
 .chat-with-thread > .thread-panel {
   flex: 0 0 280px;
 }
+
+.message-attachment {
+  display: block;
+  max-width: 240px;
+  max-height: 240px;
+  margin-top: 0.5rem;
+  border-radius: 4px;
+}

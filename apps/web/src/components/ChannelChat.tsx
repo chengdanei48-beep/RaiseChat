@@ -12,6 +12,8 @@ import {
   sendMessage,
   sendReply,
   toggleReaction,
+  uploadAttachment,
+  type Attachment,
   type Channel,
   type Message,
   type Reaction,
@@ -20,9 +22,22 @@ import { createSocket } from "@/lib/socket";
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉"];
 
+// サーバー側(apps/server/src/routes/attachments.ts)の上限と合わせる
+const MAX_ATTACHMENT_SIZE_BYTES = 10 * 1024 * 1024;
+
 // インラインの投稿一覧内で段落タグによる余計な改行が入らないよう、
 // react-markdownの既定の<p>をspanに差し替える(太字・箇条書き・コードブロック等はそのまま)
 const MARKDOWN_COMPONENTS = { p: "span" } as const;
+
+function validateAttachmentFile(file: File): string | null {
+  if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
+    return "画像・動画ファイルのみ添付できます";
+  }
+  if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
+    return "ファイルサイズは10MBまでです";
+  }
+  return null;
+}
 
 function mergeMessages(base: Message[], incoming: Message[]): Message[] {
   const byId = new Map(base.map((m) => [m.id, m]));
@@ -115,6 +130,18 @@ function MessageItem({
           {message.isEdited && <em> (編集済み)</em>}
         </>
       )}
+      {message.attachments.map((attachment) =>
+        attachment.fileType === "image" ? (
+          <img
+            key={attachment.url}
+            src={attachment.url}
+            alt="添付画像"
+            className="message-attachment"
+          />
+        ) : (
+          <video key={attachment.url} src={attachment.url} controls className="message-attachment" />
+        ),
+      )}
       {isOwn && !isEditing && (
         <>
           {" "}
@@ -171,9 +198,17 @@ export default function ChannelChat({
   const [threadParentMessage, setThreadParentMessage] = useState<Message | null>(null);
   const [threadReplies, setThreadReplies] = useState<Message[]>([]);
   const [threadInput, setThreadInput] = useState("");
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [threadAttachment, setThreadAttachment] = useState<Attachment | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isThreadUploading, setIsThreadUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const threadFileInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const pendingContentRef = useRef<string | null>(null);
   const threadPendingContentRef = useRef<string | null>(null);
+  const pendingAttachmentRef = useRef<Attachment | null>(null);
+  const threadPendingAttachmentRef = useRef<Attachment | null>(null);
   const latestCreatedAtRef = useRef<string | null>(null);
   const threadParentIdRef = useRef<string | null>(null);
 
@@ -246,9 +281,13 @@ export default function ChannelChat({
       if (pendingContentRef.current !== null) {
         setInput(pendingContentRef.current);
         pendingContentRef.current = null;
+        setAttachment(pendingAttachmentRef.current);
+        pendingAttachmentRef.current = null;
       } else if (threadPendingContentRef.current !== null) {
         setThreadInput(threadPendingContentRef.current);
         threadPendingContentRef.current = null;
+        setThreadAttachment(threadPendingAttachmentRef.current);
+        threadPendingAttachmentRef.current = null;
       }
     });
 
@@ -258,27 +297,77 @@ export default function ChannelChat({
     };
   }, [token, channel.id]);
 
+  // ファイル選択時点でアップロードを完了させ、送信時は既にあるURLを使うだけにする。
+  // こうすることで、メッセージ送信自体が失敗しても添付(アップロード結果)が失われない
+  // (送信とアップロードを1回の送信操作にまとめると、送信失敗時に再アップロードが
+  // 必要になってしまうため)
+  async function handleFileChange(
+    file: File | null,
+    setUploading: (uploading: boolean) => void,
+    setResult: (attachment: Attachment | null) => void,
+    inputRef: React.RefObject<HTMLInputElement | null>,
+  ) {
+    if (!file) {
+      setResult(null);
+      return;
+    }
+    const validationError = validateAttachmentFile(file);
+    if (validationError) {
+      setError(validationError);
+      if (inputRef.current) inputRef.current.value = "";
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploaded = await uploadAttachment(token, file);
+      setResult(uploaded);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "アップロードに失敗しました");
+      if (inputRef.current) inputRef.current.value = "";
+      setResult(null);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function clearAttachment(
+    setResult: (attachment: Attachment | null) => void,
+    inputRef: React.RefObject<HTMLInputElement | null>,
+  ) {
+    setResult(null);
+    if (inputRef.current) inputRef.current.value = "";
+  }
+
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
     const content = input.trim();
-    if (!content) return;
+    if (!content && !attachment) return;
+
     setInput("");
+    setAttachment(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
 
     // Socket.ioが未接続の場合はREST送信にフォールバックする
     // (切断中もメッセージを送信できるようにするため)
     if (!socketRef.current?.connected) {
       try {
-        const message = await sendMessage(token, channel.id, content);
+        const message = await sendMessage(token, channel.id, content, attachment ?? undefined);
         mergeIntoMessages([message]);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : "送信に失敗しました");
         setInput(content);
+        setAttachment(attachment);
       }
       return;
     }
 
     pendingContentRef.current = content;
-    socketRef.current.emit("message:send", { channelId: channel.id, content });
+    pendingAttachmentRef.current = attachment;
+    socketRef.current.emit("message:send", {
+      channelId: channel.id,
+      content,
+      attachment: attachment ?? undefined,
+    });
   }
 
   function handleUpdated(message: Message) {
@@ -331,25 +420,31 @@ export default function ChannelChat({
     const parentId = threadParentMessage?.id;
     if (!parentId) return;
     const content = threadInput.trim();
-    if (!content) return;
+    if (!content && !threadAttachment) return;
+
     setThreadInput("");
+    setThreadAttachment(null);
+    if (threadFileInputRef.current) threadFileInputRef.current.value = "";
 
     if (!socketRef.current?.connected) {
       try {
-        const message = await sendReply(token, channel.id, parentId, content);
+        const message = await sendReply(token, channel.id, parentId, content, threadAttachment ?? undefined);
         setThreadReplies((prev) => mergeMessages(prev, [message]));
       } catch (err) {
         setError(err instanceof ApiError ? err.message : "返信の送信に失敗しました");
         setThreadInput(content);
+        setThreadAttachment(threadAttachment);
       }
       return;
     }
 
     threadPendingContentRef.current = content;
+    threadPendingAttachmentRef.current = threadAttachment;
     socketRef.current.emit("thread:reply:send", {
       channelId: channel.id,
       parentMessageId: parentId,
       content,
+      attachment: threadAttachment ?? undefined,
     });
   }
 
@@ -381,15 +476,39 @@ export default function ChannelChat({
                 id="messageContent"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                required
               />
+            </div>
+            <div className="field">
+              <label htmlFor="messageAttachment">ファイルを添付(画像・動画、10MBまで)</label>
+              <input
+                id="messageAttachment"
+                type="file"
+                accept="image/*,video/*"
+                ref={fileInputRef}
+                disabled={isUploading}
+                onChange={(e) =>
+                  handleFileChange(e.target.files?.[0] ?? null, setIsUploading, setAttachment, fileInputRef)
+                }
+              />
+              {isUploading && <span> アップロード中...</span>}
+              {attachment && (
+                <span>
+                  {" "}
+                  添付済み
+                  <button type="button" onClick={() => clearAttachment(setAttachment, fileInputRef)}>
+                    添付を外す
+                  </button>
+                </span>
+              )}
             </div>
             {error && (
               <p role="alert" className="error-text">
                 {error}
               </p>
             )}
-            <button type="submit">送信</button>
+            <button type="submit" disabled={isUploading}>
+              送信
+            </button>
           </form>
         </div>
 
@@ -434,10 +553,42 @@ export default function ChannelChat({
                   id="threadReplyContent"
                   value={threadInput}
                   onChange={(e) => setThreadInput(e.target.value)}
-                  required
                 />
               </div>
-              <button type="submit">返信を送信</button>
+              <div className="field">
+                <label htmlFor="threadReplyAttachment">ファイルを添付(画像・動画、10MBまで)</label>
+                <input
+                  id="threadReplyAttachment"
+                  type="file"
+                  accept="image/*,video/*"
+                  ref={threadFileInputRef}
+                  disabled={isThreadUploading}
+                  onChange={(e) =>
+                    handleFileChange(
+                      e.target.files?.[0] ?? null,
+                      setIsThreadUploading,
+                      setThreadAttachment,
+                      threadFileInputRef,
+                    )
+                  }
+                />
+                {isThreadUploading && <span> アップロード中...</span>}
+                {threadAttachment && (
+                  <span>
+                    {" "}
+                    添付済み
+                    <button
+                      type="button"
+                      onClick={() => clearAttachment(setThreadAttachment, threadFileInputRef)}
+                    >
+                      添付を外す
+                    </button>
+                  </span>
+                )}
+              </div>
+              <button type="submit" disabled={isThreadUploading}>
+                返信を送信
+              </button>
             </form>
           </aside>
         )}

@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import request from "supertest";
 import { Server } from "socket.io";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
 import { prisma } from "./lib/prisma.js";
 import { setIo } from "./lib/socket.js";
@@ -15,6 +15,10 @@ const httpServer = createServer(app);
 const io = new Server(httpServer);
 setIo(io);
 registerSocketHandlers(io);
+
+// isValidAttachmentUrl(lib/validation.ts)はCLOUDINARY_CLOUD_NAMEを使ってURLを検証するため、
+// 実行環境の.env.localの値に依存しないよう固定値をスタブする
+vi.stubEnv("CLOUDINARY_CLOUD_NAME", "demo");
 
 const createdUsernames: string[] = [];
 const createdWorkspaceIds: string[] = [];
@@ -77,6 +81,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   io.close();
   await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   await prisma.workspace.deleteMany({ where: { id: { in: createdWorkspaceIds } } });
@@ -149,6 +154,54 @@ describe("message:send / message:new", () => {
 
     const payload = await errorPayload;
     expect(payload.code).toBe("FORBIDDEN");
+  });
+
+  it("添付のみ(本文が空)でもメッセージを送信できる(F-015)", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+    const client = connectClient(token);
+    await waitForConnect(client);
+    client.emit("channel:join", { channelId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const received = new Promise<{ message: { attachments: { url: string; fileType: string }[] } }>(
+      (resolve) => {
+        client.once("message:new", resolve);
+      },
+    );
+
+    client.emit("message:send", {
+      channelId,
+      content: "",
+      attachment: { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "image" },
+    });
+
+    const payload = await received;
+    expect(payload.message.attachments).toEqual([
+      { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "image" },
+    ]);
+  });
+
+  it("添付のURLが不正な場合はerrorイベントが届く", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+    const client = connectClient(token);
+    await waitForConnect(client);
+    client.emit("channel:join", { channelId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const errorPayload = new Promise<{ code: string }>((resolve) => {
+      client.once("error", resolve);
+    });
+
+    client.emit("message:send", {
+      channelId,
+      content: "",
+      attachment: { url: "https://evil.example.com/a.png", fileType: "image" },
+    });
+
+    const payload = await errorPayload;
+    expect(payload.code).toBe("INVALID_INPUT");
   });
 });
 

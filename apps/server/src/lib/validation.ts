@@ -48,6 +48,31 @@ export function isValidAvatarUrl(avatarUrl: unknown): avatarUrl is string {
   return avatarUrl.length <= 2048 && URL_PATTERN.test(avatarUrl);
 }
 
+// アップロードされたファイルのMIMEタイプから添付種別を判定する(画像・動画のみ許可、docs/features.md F-015参照)
+export function attachmentFileTypeFromMime(mimeType: string): "image" | "video" | null {
+  if (mimeType.startsWith("image/")) return "image";
+  if (mimeType.startsWith("video/")) return "video";
+  return null;
+}
+
+// Cloudinaryのアップロードレスポンスをそのままクライアントへ返し、メッセージ送信時に
+// 再度このURLを受け取る(アップロードと送信が別エンドポイントのため)。
+// res.cloudinary.comは全ユーザー共有のドメインのため、ドメインだけでなく自分のcloud_name配下の
+// パスであることも確認し、他人のCloudinaryアカウントの画像URLを添付として送信されることを防ぐ。
+// process.env参照は(lib/cloudinary.tsのconfigureCloudinaryと同様)dotenvの読み込みが
+// このモジュールの静的import完了後に行われるため、呼び出し時まで遅延させる
+export function isValidAttachmentUrl(url: unknown): url is string {
+  if (typeof url !== "string" || url.length > 2048) return false;
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+  if (!cloudName) return false;
+  const prefix = `https://res.cloudinary.com/${cloudName}/`;
+  return url.startsWith(prefix);
+}
+
+export function isValidAttachmentFileType(fileType: unknown): fileType is "image" | "video" {
+  return fileType === "image" || fileType === "video";
+}
+
 // フロントエンドの固定リアクション集合(ChannelChat.tsxのREACTION_EMOJIS)と合わせる
 export const ALLOWED_REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉"] as const;
 

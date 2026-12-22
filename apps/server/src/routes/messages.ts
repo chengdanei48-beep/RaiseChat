@@ -1,10 +1,10 @@
 import { Router, type Request } from "express";
-import { isValidMessageContent } from "../lib/validation.js";
 import {
   createMessage,
   fetchMessages,
   fetchReplies,
   fetchSerializedMessageById,
+  validateMessageBody,
   validateReplyTarget,
 } from "../lib/messages.js";
 import { authenticate } from "../middleware/auth.js";
@@ -47,14 +47,20 @@ messagesRouter.get("/", async (req: Request<{ channelId: string }>, res) => {
 
 messagesRouter.post("/", async (req: Request<{ channelId: string }>, res) => {
   const channelId = String(req.params.channelId);
-  const { content } = req.body ?? {};
+  const { content, attachment } = req.body ?? {};
 
-  if (!isValidMessageContent(content)) {
-    res.status(400).json({ error: { code: "INVALID_INPUT", message: "本文の形式が不正です" } });
+  const body = validateMessageBody(content, attachment);
+  if (!body.ok) {
+    res.status(body.status).json({ error: { code: body.code, message: body.message } });
     return;
   }
 
-  const message = await createMessage({ channelId, userId: req.user!.id, content });
+  const message = await createMessage({
+    channelId,
+    userId: req.user!.id,
+    content: body.content,
+    attachment: body.attachment,
+  });
   res.status(201).json({ message });
 });
 
@@ -81,10 +87,11 @@ messagesRouter.post(
   async (req: Request<{ channelId: string; parentId: string }>, res) => {
     const channelId = String(req.params.channelId);
     const parentId = String(req.params.parentId);
-    const { content } = req.body ?? {};
+    const { content, attachment } = req.body ?? {};
 
-    if (!isValidMessageContent(content)) {
-      res.status(400).json({ error: { code: "INVALID_INPUT", message: "本文の形式が不正です" } });
+    const body = validateMessageBody(content, attachment);
+    if (!body.ok) {
+      res.status(body.status).json({ error: { code: body.code, message: body.message } });
       return;
     }
 
@@ -97,7 +104,8 @@ messagesRouter.post(
     const message = await createMessage({
       channelId,
       userId: req.user!.id,
-      content,
+      content: body.content,
+      attachment: body.attachment,
       parentMessageId: parentId,
     });
     res.status(201).json({ message });

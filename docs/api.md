@@ -35,7 +35,7 @@
 | 7 | `DELETE /api/channels/:channelId` | チャンネル削除 | [詳細](#delete-apichannelschannelid) |
 | 8 | `GET /api/channels/:channelId/messages/:parentId/replies` | スレッド返信一覧取得 | [詳細](#get-apichannelschannelidmessagesparentidreplies) |
 | 8 | `POST /api/channels/:channelId/messages/:parentId/replies` | スレッド返信送信 | [詳細](#post-apichannelschannelidmessagesparentidreplies) |
-| 8 | `POST /api/attachments` | ファイル添付(Cloudinaryアップロード) | Phase 8bで記載(Cloudinary認証情報の設定後に別PRで対応) |
+| 8b | `POST /api/attachments` | ファイル添付(Cloudinaryアップロード) | [詳細](#post-apiattachments) |
 | 9 | `GET /api/search` | メッセージ検索 | Phase 9で記載 |
 
 ## Socket.ioイベント一覧(骨子)
@@ -360,7 +360,7 @@ Phase 3で定義した形式にフィールドを追加する。`GET/POST /api/c
 
 ## Phase 8: スレッド機能(F-013) + マークダウン記法(F-014)
 
-ファイル添付(F-015)はCloudinary認証情報の設定後、別PR(Phase 8b)で対応する。
+ファイル添付(F-015)は[Phase 8b](#phase-8b-画像動画ファイルの添付f-015)を参照。
 
 ### スレッドの制約
 
@@ -413,3 +413,47 @@ Phase 3で定義した形式にフィールドを追加する。`GET/POST /api/c
 
 - サーバー側では本文をそのまま(マークダウン記法を含むプレーンテキストとして)保存・送信する。変換・サニタイズは行わない
 - フロントエンド側で表示時にのみ[react-markdown](tech-stack.md)でレンダリングする(太字・箇条書き・コードブロック等)。`dangerouslySetInnerHTML`を使わず、既定で生HTMLを解釈しないため、メッセージ本文に含まれるHTML/スクリプトはエスケープされプレーンテキストとして表示される(XSS対策)
+
+---
+
+## Phase 8b: 画像・動画ファイルの添付(F-015)
+
+アップロードと送信を2段階に分ける(クライアントがまず`POST /api/attachments`でファイルをCloudinaryにアップロードしてURLを取得し、そのURLを含めてメッセージ送信エンドポイントを呼ぶ)。
+
+### バリデーションルール
+
+- 添付ファイルはMIMEタイプが`image/*`または`video/*`のいずれかに一致するもののみ許可する(`docs/database.md`の`attachments.file_type`は`image`/`video`の2値)
+- ファイルサイズは10MBまで
+- メッセージ本文(`content`)は、添付がある場合に限り空文字を許可する(画像・動画のみの投稿を許可するため)。添付がない場合は従来通りPhase 3のバリデーション(1〜4000文字)を適用する
+
+### POST /api/attachments
+
+- 要認証
+- リクエスト: `multipart/form-data`、フィールド名`file`(1ファイルのみ)
+- 処理: ファイルのMIMEタイプ・サイズを検証した後、Cloudinaryにアップロードする(チャンネル・メッセージとの紐付けはまだ行わない。紐付けは後続の`POST .../messages`または`POST .../replies`で行う)
+- レスポンス(201): `{ "attachment": { "url": "string(Cloudinaryの配信URL)", "fileType": "image" | "video" } }`
+- エラー: `400`(画像・動画以外のファイル形式、ファイルサイズ超過、ファイル未指定)、`401`(未認証)、`502`(Cloudinary側のアップロード失敗)
+
+### POST /api/channels/:channelId/messages ・ POST /api/channels/:channelId/messages/:parentId/replies の変更
+
+- リクエストに`attachment`(省略可): `{ "url": "string", "fileType": "image" | "video" }`を追加する。`url`は`POST /api/attachments`のレスポンスをそのまま渡す想定とし、サーバー側では`https://res.cloudinary.com/<このアプリのCLOUDINARY_CLOUD_NAME>/`で始まるURLのみ受理する(`res.cloudinary.com`は全ユーザー共有のドメインのため、ドメインのみの確認では他人のCloudinaryアカウントの画像URLを添付として送信できてしまう。自分のcloud_name配下のパスであることまで確認することで、クライアントが任意のURLを指定してメッセージに紐付けることを防ぐ)
+- `attachment`指定時は本文(`content`)を省略または空文字にできる(上記バリデーションルール参照)
+- 保存したメッセージの`attachments`配列(1要素)に反映される(下記「Messageオブジェクトの形式」参照)
+
+### Socket.ioイベント詳細(Phase 8b)
+
+- `message:send`・`thread:reply:send`(client→server)に、上記と同じ`attachment`(省略可)フィールドを追加する。検証ルールもREST版と同じ
+
+### Messageオブジェクトの形式(Phase 8bでの追加フィールド)
+
+```json
+{
+  "...": "(Phase 1・5・8のフィールドは省略)",
+  "attachments": [
+    { "url": "string", "fileType": "image" }
+  ]
+}
+```
+
+- `attachments`は常に配列で返す(現時点では1メッセージにつき0件または1件。`docs/database.md`の`attachments`テーブルは1対多のため、将来複数添付に対応する余地を残す)
+- `is_deleted=true`のメッセージは`content`と同様に`attachments`も空配列で返す
