@@ -27,6 +27,7 @@ import {
   type Workspace,
 } from "@/lib/api";
 import { createSocket } from "@/lib/socket";
+import { getAvatarColor, getInitial } from "@/lib/avatar";
 import ChannelChat from "./ChannelChat";
 
 type DmWithPartner = DmChannel & { partner: NonNullable<DmChannel["partner"]> };
@@ -263,248 +264,278 @@ export default function WorkspaceDashboard({
     const otherMembers = members.filter((m) => m.id !== currentUserId);
 
     return (
-      <section className="stack">
-        <button
-          onClick={() => {
-            setSelected(null);
-            setSelectedChannel(null);
-          }}
-          className="link-button"
-        >
-          ← ワークスペース一覧に戻る
-        </button>
-        <h2>{selected.name}</h2>
-
-        <form onSubmit={handleSearch} className="card">
-          <div className="field">
-            <label htmlFor="searchQuery">検索キーワード</label>
-            <input
-              id="searchQuery"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              required
-            />
+      <div className="app-layout">
+        <nav className="sidebar" aria-label="ワークスペースの内容">
+          <div>
+            <button
+              onClick={() => {
+                setSelected(null);
+                setSelectedChannel(null);
+              }}
+              className="link-button"
+            >
+              ← ワークスペース一覧に戻る
+            </button>
+            <h2 style={{ fontSize: "1.1rem" }}>{selected.name}</h2>
           </div>
-          {searchError && (
-            <p role="alert" className="error-text">
-              {searchError}
-            </p>
-          )}
-          <button type="submit">検索</button>
-          {searchResults && (
+
+          <form onSubmit={handleSearch} className="card">
+            <div className="field">
+              <label htmlFor="searchQuery">検索キーワード</label>
+              <input
+                id="searchQuery"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                required
+              />
+            </div>
+            {searchError && (
+              <p role="alert" className="error-text">
+                {searchError}
+              </p>
+            )}
+            <button type="submit">検索</button>
+            {searchResults && (
+              <div>
+                {searchResults.length === 0 ? (
+                  <p>一致するメッセージが見つかりませんでした</p>
+                ) : (
+                  <ul className="list-reset">
+                    {searchResults.map((r) => (
+                      <li key={r.message.id}>
+                        <button onClick={() => handleOpenSearchResult(r)} className="link-button">
+                          [{r.channel.name ?? "DM"}] {r.message.displayName}: {r.message.content}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </form>
+
+          <div>
+            <span className="sidebar-section-label">チャンネル</span>
+            <ul className="list-reset">
+              {channels.map((c) => (
+                <li
+                  key={c.id}
+                  className={selectedChannel?.id === c.id ? "nav-item active" : "nav-item"}
+                >
+                  <button onClick={() => handleOpenChannel(c)}>
+                    {c.type === "private" ? "🔒 " : "# "}
+                    {c.name}
+                  </button>
+                  {renderBadge(c.id)}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <form onSubmit={handleCreateChannel} className="card">
+            <div className="field">
+              <label htmlFor="channelName">チャンネル名</label>
+              <input
+                id="channelName"
+                value={newChannelName}
+                onChange={(e) => setNewChannelName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="channelType">公開範囲</label>
+              <select
+                id="channelType"
+                value={newChannelType}
+                onChange={(e) => setNewChannelType(e.target.value as "public" | "private")}
+              >
+                <option value="public">パブリック</option>
+                <option value="private">プライベート</option>
+              </select>
+            </div>
+            {newChannelType === "private" && otherMembers.length > 0 && (
+              <fieldset className="field">
+                <legend>招待するメンバー</legend>
+                {otherMembers.map((m) => (
+                  <label key={m.id} style={{ display: "block" }}>
+                    <input
+                      type="checkbox"
+                      checked={newChannelMemberUsernames.includes(m.username)}
+                      onChange={() => toggleNewChannelMember(m.username)}
+                    />
+                    {m.displayName}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {error && (
+              <p role="alert" className="error-text">
+                {error}
+              </p>
+            )}
+            <button type="submit">
+              {newChannelType === "private" ? "プライベートチャンネルを作成" : "パブリックチャンネルを作成"}
+            </button>
+          </form>
+
+          <div>
+            <span className="sidebar-section-label">ダイレクトメッセージ</span>
+            <ul className="list-reset">
+              {dms
+                .filter(hasPartner)
+                .map((dm) => {
+                  const { bg, fg } = getAvatarColor(dm.partner.displayName);
+                  return (
+                    <li
+                      key={dm.id}
+                      className={selectedChannel?.id === dm.id ? "nav-item active" : "nav-item"}
+                    >
+                      <button onClick={() => handleOpenChannel(dmToChannel(dm))}>
+                        <span className="nav-avatar" aria-hidden="true" style={{ background: bg, color: fg }}>
+                          {getInitial(dm.partner.displayName)}
+                        </span>
+                        {dm.partner.displayName}
+                      </button>
+                      {renderBadge(dm.id)}
+                    </li>
+                  );
+                })}
+            </ul>
+          </div>
+
+          <form onSubmit={handleInvite} className="card">
+            <div className="field">
+              <label htmlFor="inviteUsername">招待するユーザー名</label>
+              <input
+                id="inviteUsername"
+                value={inviteUsername}
+                onChange={(e) => setInviteUsername(e.target.value)}
+                required
+              />
+            </div>
+            <button type="submit">ワークスペースに招待</button>
+          </form>
+
+          {otherMembers.length > 0 && (
             <div>
-              {searchResults.length === 0 ? (
-                <p>一致するメッセージが見つかりませんでした</p>
-              ) : (
-                <ul className="list-reset">
-                  {searchResults.map((r) => (
-                    <li key={r.message.id}>
-                      <button onClick={() => handleOpenSearchResult(r)} className="link-button">
-                        [{r.channel.name ?? "DM"}] {r.message.displayName}: {r.message.content}
+              <span className="sidebar-section-label">メンバー(DMを開始)</span>
+              <ul className="list-reset">
+                {otherMembers.map((m) => {
+                  const { bg, fg } = getAvatarColor(m.displayName);
+                  return (
+                    <li key={m.id} className="nav-item">
+                      <button onClick={() => handleStartDm(m.id)}>
+                        <span className="nav-avatar" aria-hidden="true" style={{ background: bg, color: fg }}>
+                          {getInitial(m.displayName)}
+                        </span>
+                        {m.displayName}
                       </button>
                     </li>
-                  ))}
-                </ul>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          {selected.role === "owner" && (
+            <div>
+              <button onClick={() => setShowManage((v) => !v)} className="link-button">
+                ワークスペース管理
+              </button>
+              {showManage && (
+                <div className="card">
+                  <h3 style={{ marginBottom: "0.5rem" }}>メンバー</h3>
+                  <ul className="list-reset">
+                    {members.map((m) => (
+                      <li key={m.id}>
+                        {m.displayName}({m.role})
+                        {m.role !== "owner" && (
+                          <button onClick={() => handleKickMember(m)} className="link-button">
+                            キック
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  <h3 style={{ marginBottom: "0.5rem" }}>チャンネル(削除)</h3>
+                  <ul className="list-reset">
+                    {channels.map((c) => (
+                      <li key={c.id}>
+                        {c.name}
+                        <button onClick={() => handleDeleteChannel(c)} className="link-button">
+                          削除
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </div>
           )}
-        </form>
+        </nav>
 
+        <div className="chat-pane">
+          {selectedChannel ? (
+            <ChannelChat
+              key={selectedChannel.id}
+              token={token}
+              channel={selectedChannel}
+              currentUserId={currentUserId}
+            />
+          ) : (
+            <p className="chat-pane-empty">チャンネルまたはDMを選択してください</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-body-centered">
+      <section className="stack">
         <div>
-          <h3 style={{ marginBottom: "0.5rem" }}>チャンネル</h3>
+          <h2 style={{ marginBottom: "0.5rem" }}>参加中のワークスペース</h2>
           <ul className="list-reset">
-            {channels.map((c) => (
-              <li key={c.id}>
-                <button onClick={() => handleOpenChannel(c)}>
-                  {c.type === "private" ? "🔒 " : "# "}
-                  {c.name}
-                </button>
-                {renderBadge(c.id)}
+            {workspaces.map((w) => (
+              <li key={w.id}>
+                <button onClick={() => handleSelectWorkspace(w)}>{w.name}</button>
               </li>
             ))}
           </ul>
         </div>
 
-        <form onSubmit={handleCreateChannel} className="card">
-          <div className="field">
-            <label htmlFor="channelName">チャンネル名</label>
-            <input
-              id="channelName"
-              value={newChannelName}
-              onChange={(e) => setNewChannelName(e.target.value)}
-              required
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="channelType">公開範囲</label>
-            <select
-              id="channelType"
-              value={newChannelType}
-              onChange={(e) => setNewChannelType(e.target.value as "public" | "private")}
-            >
-              <option value="public">パブリック</option>
-              <option value="private">プライベート</option>
-            </select>
-          </div>
-          {newChannelType === "private" && otherMembers.length > 0 && (
-            <fieldset className="field">
-              <legend>招待するメンバー</legend>
-              {otherMembers.map((m) => (
-                <label key={m.id} style={{ display: "block" }}>
-                  <input
-                    type="checkbox"
-                    checked={newChannelMemberUsernames.includes(m.username)}
-                    onChange={() => toggleNewChannelMember(m.username)}
-                  />
-                  {m.displayName}
-                </label>
-              ))}
-            </fieldset>
-          )}
-          {error && (
-            <p role="alert" className="error-text">
-              {error}
-            </p>
-          )}
-          <button type="submit">
-            {newChannelType === "private" ? "プライベートチャンネルを作成" : "パブリックチャンネルを作成"}
-          </button>
-        </form>
-
-        <div>
-          <h3 style={{ marginBottom: "0.5rem" }}>ダイレクトメッセージ</h3>
-          <ul className="list-reset">
-            {dms
-              .filter(hasPartner)
-              .map((dm) => (
-                <li key={dm.id}>
-                  <button onClick={() => handleOpenChannel(dmToChannel(dm))}>
-                    {dm.partner.displayName}
-                  </button>
-                  {renderBadge(dm.id)}
-                </li>
-              ))}
-          </ul>
-        </div>
-
-        <form onSubmit={handleInvite} className="card">
-          <div className="field">
-            <label htmlFor="inviteUsername">招待するユーザー名</label>
-            <input
-              id="inviteUsername"
-              value={inviteUsername}
-              onChange={(e) => setInviteUsername(e.target.value)}
-              required
-            />
-          </div>
-          <button type="submit">ワークスペースに招待</button>
-        </form>
-
-        {otherMembers.length > 0 && (
+        {invitations.length > 0 && (
           <div>
-            <h3 style={{ marginBottom: "0.5rem" }}>メンバー(DMを開始)</h3>
+            <h3 style={{ marginBottom: "0.5rem" }}>届いている招待</h3>
             <ul className="list-reset">
-              {otherMembers.map((m) => (
-                <li key={m.id}>
-                  <button onClick={() => handleStartDm(m.id)}>{m.displayName}</button>
+              {invitations.map((invitation) => (
+                <li key={invitation.id}>
+                  {invitation.workspaceName}
+                  <button onClick={() => handleAcceptInvitation(invitation)}>承諾</button>
                 </li>
               ))}
             </ul>
           </div>
         )}
 
-        {selected.role === "owner" && (
-          <div>
-            <button onClick={() => setShowManage((v) => !v)} className="link-button">
-              ワークスペース管理
-            </button>
-            {showManage && (
-              <div className="card">
-                <h3 style={{ marginBottom: "0.5rem" }}>メンバー</h3>
-                <ul className="list-reset">
-                  {members.map((m) => (
-                    <li key={m.id}>
-                      {m.displayName}({m.role})
-                      {m.role !== "owner" && (
-                        <button onClick={() => handleKickMember(m)} className="link-button">
-                          キック
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-                <h3 style={{ marginBottom: "0.5rem" }}>チャンネル(削除)</h3>
-                <ul className="list-reset">
-                  {channels.map((c) => (
-                    <li key={c.id}>
-                      {c.name}
-                      <button onClick={() => handleDeleteChannel(c)} className="link-button">
-                        削除
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+        <form onSubmit={handleCreateWorkspace} className="card">
+          <div className="field">
+            <label htmlFor="workspaceName">ワークスペース名</label>
+            <input
+              id="workspaceName"
+              value={newWorkspaceName}
+              onChange={(e) => setNewWorkspaceName(e.target.value)}
+              required
+            />
           </div>
-        )}
-
-        {selectedChannel && (
-          <ChannelChat
-            key={selectedChannel.id}
-            token={token}
-            channel={selectedChannel}
-            currentUserId={currentUserId}
-          />
-        )}
+          {error && (
+            <p role="alert" className="error-text">
+              {error}
+            </p>
+          )}
+          <button type="submit">ワークスペースを作成</button>
+        </form>
       </section>
-    );
-  }
-
-  return (
-    <section className="stack">
-      <div>
-        <h2 style={{ marginBottom: "0.5rem" }}>参加中のワークスペース</h2>
-        <ul className="list-reset">
-          {workspaces.map((w) => (
-            <li key={w.id}>
-              <button onClick={() => handleSelectWorkspace(w)}>{w.name}</button>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {invitations.length > 0 && (
-        <div>
-          <h3 style={{ marginBottom: "0.5rem" }}>届いている招待</h3>
-          <ul className="list-reset">
-            {invitations.map((invitation) => (
-              <li key={invitation.id}>
-                {invitation.workspaceName}
-                <button onClick={() => handleAcceptInvitation(invitation)}>承諾</button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <form onSubmit={handleCreateWorkspace} className="card">
-        <div className="field">
-          <label htmlFor="workspaceName">ワークスペース名</label>
-          <input
-            id="workspaceName"
-            value={newWorkspaceName}
-            onChange={(e) => setNewWorkspaceName(e.target.value)}
-            required
-          />
-        </div>
-        {error && (
-          <p role="alert" className="error-text">
-            {error}
-          </p>
-        )}
-        <button type="submit">ワークスペースを作成</button>
-      </form>
-    </section>
+    </div>
   );
 }
