@@ -2,9 +2,19 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { channelRoom, getIo } from "./socket.js";
 import { saveMentionsForMessage } from "./mentions.js";
+import {
+  isValidAttachmentFileType,
+  isValidAttachmentUrl,
+  isValidMessageContent,
+} from "./validation.js";
 
 const messageWithUser = {
-  include: { user: true, reactions: true, _count: { select: { replies: true } } },
+  include: {
+    user: true,
+    reactions: true,
+    attachments: true,
+    _count: { select: { replies: true } },
+  },
 } as const;
 
 type MessageWithUser = Prisma.MessageGetPayload<typeof messageWithUser>;
@@ -12,6 +22,11 @@ type MessageWithUser = Prisma.MessageGetPayload<typeof messageWithUser>;
 export interface SerializedReaction {
   emoji: string;
   userIds: string[];
+}
+
+export interface SerializedAttachment {
+  url: string;
+  fileType: string;
 }
 
 export interface SerializedMessage {
@@ -25,6 +40,7 @@ export interface SerializedMessage {
   isDeleted: boolean;
   createdAt: string;
   reactions: SerializedReaction[];
+  attachments: SerializedAttachment[];
   parentMessageId: string | null;
   replyCount: number;
 }
@@ -53,6 +69,9 @@ export function serializeMessage(message: MessageWithUser): SerializedMessage {
     isDeleted: message.isDeleted,
     createdAt: message.createdAt.toISOString(),
     reactions: summarizeReactions(message.reactions),
+    attachments: message.isDeleted
+      ? []
+      : message.attachments.map((a) => ({ url: a.url, fileType: a.fileType })),
     parentMessageId: message.parentMessageId,
     replyCount: message._count.replies,
   };
@@ -108,6 +127,35 @@ export async function fetchSerializedMessageById(
   return message ? serializeMessage(message) : null;
 }
 
+export type MessageBodyResult =
+  | { ok: true; content: string; attachment?: { url: string; fileType: "image" | "video" } }
+  | { ok: false; status: 400; code: "INVALID_INPUT"; message: string };
+
+/**
+ * メッセージ本文・添付の組み合わせを検証する。添付がある場合のみ本文を空にできる
+ * (画像・動画のみの投稿を許可するため、docs/api.md Phase 8b参照)。
+ */
+export function validateMessageBody(content: unknown, attachment: unknown): MessageBodyResult {
+  if (attachment !== undefined && attachment !== null) {
+    if (typeof attachment !== "object") {
+      return { ok: false, status: 400, code: "INVALID_INPUT", message: "添付の形式が不正です" };
+    }
+    const { url, fileType } = attachment as { url?: unknown; fileType?: unknown };
+    if (!isValidAttachmentUrl(url) || !isValidAttachmentFileType(fileType)) {
+      return { ok: false, status: 400, code: "INVALID_INPUT", message: "添付の形式が不正です" };
+    }
+    if (content !== undefined && content !== null && content !== "" && !isValidMessageContent(content)) {
+      return { ok: false, status: 400, code: "INVALID_INPUT", message: "本文の形式が不正です" };
+    }
+    return { ok: true, content: typeof content === "string" ? content : "", attachment: { url, fileType } };
+  }
+
+  if (!isValidMessageContent(content)) {
+    return { ok: false, status: 400, code: "INVALID_INPUT", message: "本文の形式が不正です" };
+  }
+  return { ok: true, content };
+}
+
 export type ReplyTargetResult =
   | { ok: true }
   | { ok: false; status: 404 | 400; code: "NOT_FOUND" | "INVALID_INPUT"; message: string };
@@ -149,6 +197,7 @@ export async function createMessage(params: {
   userId: string;
   content: string;
   parentMessageId?: string;
+  attachment?: { url: string; fileType: "image" | "video" };
 }): Promise<SerializedMessage> {
   const message = await prisma.message.create({
     data: {
@@ -156,6 +205,7 @@ export async function createMessage(params: {
       userId: params.userId,
       content: params.content,
       parentMessageId: params.parentMessageId,
+      attachments: params.attachment ? { create: [params.attachment] } : undefined,
     },
     ...messageWithUser,
   });

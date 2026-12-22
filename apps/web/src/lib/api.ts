@@ -65,6 +65,11 @@ export interface Reaction {
   userIds: string[];
 }
 
+export interface Attachment {
+  url: string;
+  fileType: "image" | "video";
+}
+
 export interface Message {
   id: string;
   channelId: string;
@@ -76,6 +81,7 @@ export interface Message {
   isDeleted: boolean;
   createdAt: string;
   reactions: Reaction[];
+  attachments: Attachment[];
   parentMessageId: string | null;
   replyCount: number;
 }
@@ -110,6 +116,23 @@ async function request<T>(
     throw new ApiError(data?.error?.message ?? "リクエストに失敗しました", res.status);
   }
   return data as T;
+}
+
+export async function uploadAttachment(token: string, file: File): Promise<Attachment> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const res = await fetch(`${API_URL}/api/attachments`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: formData,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(data?.error?.message ?? "アップロードに失敗しました", res.status);
+  }
+  return data.attachment as Attachment;
 }
 
 export function register(username: string, password: string) {
@@ -202,10 +225,11 @@ export async function sendMessage(
   token: string,
   channelId: string,
   content: string,
+  attachment?: Attachment,
 ): Promise<Message> {
   const { message } = await request<{ message: Message }>(
     `/api/channels/${channelId}/messages`,
-    { method: "POST", body: { content }, token },
+    { method: "POST", body: { content, attachment }, token },
   );
   return message;
 }
@@ -320,10 +344,11 @@ export async function sendReply(
   channelId: string,
   parentId: string,
   content: string,
+  attachment?: Attachment,
 ): Promise<Message> {
   const { message } = await request<{ message: Message }>(
     `/api/channels/${channelId}/messages/${parentId}/replies`,
-    { method: "POST", body: { content }, token },
+    { method: "POST", body: { content, attachment }, token },
   );
   return message;
 }

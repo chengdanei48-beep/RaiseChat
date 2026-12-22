@@ -1,8 +1,7 @@
 import type { Server, Socket } from "socket.io";
 import { verifyAuthToken, type AuthTokenPayload } from "./lib/jwt.js";
 import { getChannelAccess } from "./lib/channelAccess.js";
-import { createMessage, validateReplyTarget } from "./lib/messages.js";
-import { isValidMessageContent } from "./lib/validation.js";
+import { createMessage, validateMessageBody, validateReplyTarget } from "./lib/messages.js";
 import { channelRoom } from "./lib/socket.js";
 
 function emitError(socket: Socket, code: string, message: string) {
@@ -39,30 +38,10 @@ export function registerSocketHandlers(io: Server) {
       socket.join(channelRoom(channelId));
     });
 
-    socket.on("message:send", async (payload: { channelId?: unknown; content?: unknown }) => {
-      const channelId = String(payload?.channelId ?? "");
-      const content = payload?.content;
-
-      const result = await getChannelAccess(getUser(socket).id, channelId);
-      if (!result.ok) {
-        emitError(socket, result.code, result.message);
-        return;
-      }
-
-      if (!isValidMessageContent(content)) {
-        emitError(socket, "INVALID_INPUT", "本文の形式が不正です");
-        return;
-      }
-
-      await createMessage({ channelId, userId: getUser(socket).id, content });
-    });
-
     socket.on(
-      "thread:reply:send",
-      async (payload: { channelId?: unknown; parentMessageId?: unknown; content?: unknown }) => {
+      "message:send",
+      async (payload: { channelId?: unknown; content?: unknown; attachment?: unknown }) => {
         const channelId = String(payload?.channelId ?? "");
-        const parentMessageId = String(payload?.parentMessageId ?? "");
-        const content = payload?.content;
 
         const result = await getChannelAccess(getUser(socket).id, channelId);
         if (!result.ok) {
@@ -70,8 +49,41 @@ export function registerSocketHandlers(io: Server) {
           return;
         }
 
-        if (!isValidMessageContent(content)) {
-          emitError(socket, "INVALID_INPUT", "本文の形式が不正です");
+        const body = validateMessageBody(payload?.content, payload?.attachment);
+        if (!body.ok) {
+          emitError(socket, body.code, body.message);
+          return;
+        }
+
+        await createMessage({
+          channelId,
+          userId: getUser(socket).id,
+          content: body.content,
+          attachment: body.attachment,
+        });
+      },
+    );
+
+    socket.on(
+      "thread:reply:send",
+      async (payload: {
+        channelId?: unknown;
+        parentMessageId?: unknown;
+        content?: unknown;
+        attachment?: unknown;
+      }) => {
+        const channelId = String(payload?.channelId ?? "");
+        const parentMessageId = String(payload?.parentMessageId ?? "");
+
+        const result = await getChannelAccess(getUser(socket).id, channelId);
+        if (!result.ok) {
+          emitError(socket, result.code, result.message);
+          return;
+        }
+
+        const body = validateMessageBody(payload?.content, payload?.attachment);
+        if (!body.ok) {
+          emitError(socket, body.code, body.message);
           return;
         }
 
@@ -81,7 +93,13 @@ export function registerSocketHandlers(io: Server) {
           return;
         }
 
-        await createMessage({ channelId, userId: getUser(socket).id, content, parentMessageId });
+        await createMessage({
+          channelId,
+          userId: getUser(socket).id,
+          content: body.content,
+          attachment: body.attachment,
+          parentMessageId,
+        });
       },
     );
   });

@@ -8,6 +8,7 @@ import { dmRouter } from "./routes/dm.js";
 import { messageActionsRouter } from "./routes/messageActions.js";
 import { invitationsRouter } from "./routes/invitations.js";
 import { channelsRouter } from "./routes/channels.js";
+import { attachmentsRouter } from "./routes/attachments.js";
 
 export function createApp() {
   const app = express();
@@ -27,6 +28,7 @@ export function createApp() {
   app.use("/api/messages", messageActionsRouter);
   app.use("/api/dm", dmRouter);
   app.use("/api/invitations", invitationsRouter);
+  app.use("/api/attachments", attachmentsRouter);
 
   return app;
 }

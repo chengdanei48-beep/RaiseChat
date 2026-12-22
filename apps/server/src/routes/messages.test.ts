@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.js";
 import { prisma } from "../lib/prisma.js";
 
 const app = createApp();
 const createdUsernames: string[] = [];
 const createdWorkspaceIds: string[] = [];
+
+// isValidAttachmentUrl(lib/validation.ts)はCLOUDINARY_CLOUD_NAMEを使ってURLを検証するため、
+// 実行環境の.env.localの値に依存しないよう固定値をスタブする
+beforeAll(() => {
+  vi.stubEnv("CLOUDINARY_CLOUD_NAME", "demo");
+});
 
 function uniqueUsername() {
   const username = `test_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -39,6 +45,7 @@ async function createWorkspaceWithChannel(token: string) {
 }
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await prisma.workspace.deleteMany({ where: { id: { in: createdWorkspaceIds } } });
   await prisma.user.deleteMany({ where: { username: { in: createdUsernames } } });
   await prisma.$disconnect();
@@ -84,6 +91,52 @@ describe("POST /api/channels/:channelId/messages", () => {
       .send({ content: "部外者です" });
 
     expect(res.status).toBe(403);
+  });
+
+  it("添付がある場合は本文が空でも送信できる(F-015)", async () => {
+    const { token, userId } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        content: "",
+        attachment: { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "image" },
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.message).toMatchObject({ channelId, userId, content: "" });
+    expect(res.body.message.attachments).toEqual([
+      { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "image" },
+    ]);
+  });
+
+  it("添付のURLがCloudinary以外の場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "", attachment: { url: "https://evil.example.com/a.png", fileType: "image" } });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("添付のfileTypeが不正な場合は400", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        content: "",
+        attachment: { url: "https://res.cloudinary.com/demo/image/upload/v1/sample.png", fileType: "pdf" },
+      });
+
+    expect(res.status).toBe(400);
   });
 
   it("存在しないチャンネルの場合は404", async () => {
@@ -407,6 +460,28 @@ describe("POST /api/channels/:channelId/messages/:parentId/replies", () => {
       .send({ content: "" });
 
     expect(res.status).toBe(400);
+  });
+
+  it("添付がある場合は本文が空でも返信できる(F-015)", async () => {
+    const { token } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(token);
+    const parent = await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "親メッセージ" });
+
+    const res = await request(app)
+      .post(`/api/channels/${channelId}/messages/${parent.body.message.id}/replies`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        content: "",
+        attachment: { url: "https://res.cloudinary.com/demo/video/upload/v1/sample.mp4", fileType: "video" },
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.message.attachments).toEqual([
+      { url: "https://res.cloudinary.com/demo/video/upload/v1/sample.mp4", fileType: "video" },
+    ]);
   });
 
   it("存在しない親メッセージの場合は404", async () => {
