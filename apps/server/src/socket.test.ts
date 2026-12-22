@@ -278,3 +278,60 @@ describe("thread:reply:send / thread:reply", () => {
     expect(payload.code).toBe("NOT_FOUND");
   });
 });
+
+describe("notification:new(F-017)", () => {
+  it("メッセージ投稿時、投稿者以外のメンバーに未読・メンション件数が配信される", async () => {
+    const { token: senderToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(senderToken);
+    const { token: receiverToken, userId: receiverUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: {
+        workspaceId: (await prisma.channel.findUniqueOrThrow({ where: { id: channelId } }))
+          .workspaceId,
+        userId: receiverUserId,
+        role: "member",
+      },
+    });
+
+    const sender = connectClient(senderToken);
+    const receiver = connectClient(receiverToken);
+    await Promise.all([waitForConnect(sender), waitForConnect(receiver)]);
+
+    const notified = new Promise<{ channelId: string; unreadCount: number; mentionCount: number }>(
+      (resolve) => {
+        receiver.once("notification:new", resolve);
+      },
+    );
+
+    sender.emit("message:send", { channelId, content: "通知テスト" });
+
+    const payload = await notified;
+    expect(payload).toMatchObject({ channelId, unreadCount: 1, mentionCount: 0 });
+  });
+
+  it("投稿者自身には配信されない", async () => {
+    const { token: senderToken } = await registerAndLogin();
+    const { channelId } = await createWorkspaceWithChannel(senderToken);
+
+    const sender = connectClient(senderToken);
+    await waitForConnect(sender);
+    sender.emit("channel:join", { channelId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    let received = false;
+    sender.on("notification:new", () => {
+      received = true;
+    });
+
+    // message:newはcreateMessage内のnotifyChannelActivity呼び出しより後に配信されるため、
+    // これを待つことで通知配信の有無を判定するタイミングでの処理完了を保証する
+    // (afterAllでのワークスペース削除と、まだ完了していないメッセージ作成処理が競合しないため)
+    const messageCreated = new Promise((resolve) => {
+      sender.once("message:new", resolve);
+    });
+    sender.emit("message:send", { channelId, content: "自分のメッセージ" });
+    await messageCreated;
+
+    expect(received).toBe(false);
+  });
+});

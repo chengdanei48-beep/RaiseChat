@@ -11,16 +11,22 @@ import {
   fetchDms,
   fetchInvitations,
   fetchMembers,
+  fetchUnreadBadges,
   fetchWorkspaces,
   kickMember,
+  markChannelRead,
+  searchMessages,
   sendInvitation,
   startDm,
   type Channel,
+  type ChannelBadge,
   type DmChannel,
   type Invitation,
   type Member,
+  type SearchResult,
   type Workspace,
 } from "@/lib/api";
+import { createSocket } from "@/lib/socket";
 import ChannelChat from "./ChannelChat";
 
 type DmWithPartner = DmChannel & { partner: NonNullable<DmChannel["partner"]> };
@@ -54,6 +60,10 @@ export default function WorkspaceDashboard({
   const [inviteUsername, setInviteUsername] = useState("");
   const [showManage, setShowManage] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [badges, setBadges] = useState<Record<string, ChannelBadge>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchResult[] | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchWorkspaces(token)
@@ -75,6 +85,27 @@ export default function WorkspaceDashboard({
     fetchMembers(token, selected.id)
       .then(setMembers)
       .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
+
+    fetchUnreadBadges(token, selected.id)
+      .then((list) => {
+        setBadges(Object.fromEntries(list.map((b) => [b.channelId, b])));
+      })
+      .catch((err) => setError(err instanceof ApiError ? err.message : "読み込みに失敗しました"));
+  }, [token, selected]);
+
+  // 未読・メンションバッジ(F-017)をリアルタイム更新するため、ダッシュボード表示中は
+  // ChannelChatとは別にソケット接続を持ち、自分宛ての個人ルームへのnotification:newを購読する
+  useEffect(() => {
+    if (!selected) return;
+    const socket = createSocket(token);
+
+    socket.on("notification:new", (badge: ChannelBadge) => {
+      setBadges((prev) => ({ ...prev, [badge.channelId]: badge }));
+    });
+
+    return () => {
+      socket.disconnect();
+    };
   }, [token, selected]);
 
   async function handleCreateWorkspace(e: React.FormEvent) {
@@ -164,10 +195,68 @@ export default function WorkspaceDashboard({
     try {
       const dm = await startDm(token, selected.id, userId);
       setDms((prev) => (prev.some((d) => d.id === dm.id) ? prev : [...prev, dm]));
-      if (hasPartner(dm)) setSelectedChannel(dmToChannel(dm));
+      if (hasPartner(dm)) handleOpenChannel(dmToChannel(dm));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "DMの開始に失敗しました");
     }
+  }
+
+  // ワークスペース切り替え時、前のワークスペースのバッジが残らないようにクリアする
+  // (チャンネルIDはUUIDのため衝突で誤表示することはないが、不要な古い状態を残さないため)
+  function handleSelectWorkspace(workspace: Workspace) {
+    setBadges({});
+    setSelected(workspace);
+  }
+
+  // チャンネルを開いたら既読化する(F-017)。バッジは楽観的に即座0件へ更新し、
+  // サーバー側の確定値はnotification:newイベント(ダッシュボードのソケット購読)で届く
+  function handleOpenChannel(channel: Channel) {
+    setSelectedChannel(channel);
+    setBadges((prev) => ({ ...prev, [channel.id]: { channelId: channel.id, unreadCount: 0, mentionCount: 0 } }));
+    markChannelRead(token, channel.id).catch((err) =>
+      setError(err instanceof ApiError ? err.message : "既読化に失敗しました"),
+    );
+  }
+
+  function renderBadge(channelId: string) {
+    const badge = badges[channelId];
+    if (!badge || (badge.unreadCount === 0 && badge.mentionCount === 0)) return null;
+    return (
+      <span className="badge" title={`未読${badge.unreadCount}件・メンション${badge.mentionCount}件`}>
+        {badge.mentionCount > 0 ? badge.mentionCount : badge.unreadCount}
+      </span>
+    );
+  }
+
+  async function handleSearch(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    setSearchError(null);
+    try {
+      const results = await searchMessages(token, selected.id, searchQuery);
+      setSearchResults(results);
+    } catch (err) {
+      setSearchError(err instanceof ApiError ? err.message : "検索に失敗しました");
+    }
+  }
+
+  function handleOpenSearchResult(result: SearchResult) {
+    if (!selected) return;
+    // DMチャンネルはchannels.nameを持たない(常にnull)ため、検索結果の表示名には
+    // 既に取得済みのdms一覧から相手の表示名を補う(dmToChannelと同じ組み立て方)
+    const dm = dms.find((d) => d.id === result.channel.id);
+    const channel: Channel =
+      dm && hasPartner(dm)
+        ? dmToChannel(dm)
+        : {
+            id: result.channel.id,
+            workspaceId: selected.id,
+            name: result.channel.name ?? "",
+            type: result.channel.type,
+          };
+    handleOpenChannel(channel);
+    setSearchResults(null);
+    setSearchQuery("");
   }
 
   if (selected) {
@@ -186,15 +275,51 @@ export default function WorkspaceDashboard({
         </button>
         <h2>{selected.name}</h2>
 
+        <form onSubmit={handleSearch} className="card">
+          <div className="field">
+            <label htmlFor="searchQuery">検索キーワード</label>
+            <input
+              id="searchQuery"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              required
+            />
+          </div>
+          {searchError && (
+            <p role="alert" className="error-text">
+              {searchError}
+            </p>
+          )}
+          <button type="submit">検索</button>
+          {searchResults && (
+            <div>
+              {searchResults.length === 0 ? (
+                <p>一致するメッセージが見つかりませんでした</p>
+              ) : (
+                <ul className="list-reset">
+                  {searchResults.map((r) => (
+                    <li key={r.message.id}>
+                      <button onClick={() => handleOpenSearchResult(r)} className="link-button">
+                        [{r.channel.name ?? "DM"}] {r.message.displayName}: {r.message.content}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </form>
+
         <div>
           <h3 style={{ marginBottom: "0.5rem" }}>チャンネル</h3>
           <ul className="list-reset">
             {channels.map((c) => (
               <li key={c.id}>
-                <button onClick={() => setSelectedChannel(c)}>
+                <button onClick={() => handleOpenChannel(c)}>
                   {c.type === "private" ? "🔒 " : "# "}
                   {c.name}
                 </button>
+                {renderBadge(c.id)}
               </li>
             ))}
           </ul>
@@ -253,9 +378,10 @@ export default function WorkspaceDashboard({
               .filter(hasPartner)
               .map((dm) => (
                 <li key={dm.id}>
-                  <button onClick={() => setSelectedChannel(dmToChannel(dm))}>
+                  <button onClick={() => handleOpenChannel(dmToChannel(dm))}>
                     {dm.partner.displayName}
                   </button>
+                  {renderBadge(dm.id)}
                 </li>
               ))}
           </ul>
@@ -342,7 +468,7 @@ export default function WorkspaceDashboard({
         <ul className="list-reset">
           {workspaces.map((w) => (
             <li key={w.id}>
-              <button onClick={() => setSelected(w)}>{w.name}</button>
+              <button onClick={() => handleSelectWorkspace(w)}>{w.name}</button>
             </li>
           ))}
         </ul>

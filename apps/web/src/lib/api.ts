@@ -86,6 +86,17 @@ export interface Message {
   replyCount: number;
 }
 
+export interface ChannelBadge {
+  channelId: string;
+  unreadCount: number;
+  mentionCount: number;
+}
+
+export interface SearchResult {
+  message: Message;
+  channel: { id: string; name: string | null; type: string };
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -363,6 +374,33 @@ export async function toggleReaction(
     { method: "POST", body: { emoji }, token },
   );
   return reactions;
+}
+
+export async function fetchUnreadBadges(token: string, workspaceId: string): Promise<ChannelBadge[]> {
+  const { badges } = await request<{ badges: ChannelBadge[] }>(
+    `/api/workspaces/${workspaceId}/unread`,
+    { token },
+  );
+  return badges;
+}
+
+export async function markChannelRead(token: string, channelId: string): Promise<void> {
+  await request<{ channelId: string; lastReadAt: string }>(`/api/channels/${channelId}/read`, {
+    method: "POST",
+    token,
+  });
+}
+
+export async function searchMessages(
+  token: string,
+  workspaceId: string,
+  q: string,
+): Promise<SearchResult[]> {
+  const { results } = await request<{ results: SearchResult[] }>(
+    `/api/search?workspaceId=${encodeURIComponent(workspaceId)}&q=${encodeURIComponent(q)}`,
+    { token },
+  );
+  return results;
 }
 
 export const SOCKET_URL = API_URL;

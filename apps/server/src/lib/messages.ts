@@ -1,7 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { channelRoom, getIo } from "./socket.js";
+import { listAccessibleChannels } from "./channelAccess.js";
 import { saveMentionsForMessage } from "./mentions.js";
+import { notifyChannelActivity } from "./notifications.js";
 import {
   isValidAttachmentFileType,
   isValidAttachmentUrl,
@@ -116,6 +118,47 @@ export async function fetchReplies(parentMessageId: string): Promise<SerializedM
   return replies.map(serializeMessage);
 }
 
+export interface SearchResult {
+  message: SerializedMessage;
+  channel: { id: string; name: string | null; type: string };
+}
+
+const SEARCH_RESULT_LIMIT = 50;
+
+/**
+ * ワークスペース内で自分がアクセス可能なチャンネル・DMのメッセージのみを対象に、
+ * キーワード(部分一致・大小文字区別なし)で検索する(F-016)。
+ */
+export async function searchMessages(
+  workspaceId: string,
+  userId: string,
+  query: string,
+): Promise<SearchResult[]> {
+  const channels = await listAccessibleChannels(workspaceId, userId);
+  if (channels.length === 0) return [];
+
+  const channelById = new Map(channels.map((c) => [c.id, c]));
+
+  const messages = await prisma.message.findMany({
+    where: {
+      channelId: { in: channels.map((c) => c.id) },
+      isDeleted: false,
+      content: { contains: query, mode: "insensitive" },
+    },
+    orderBy: { createdAt: "desc" },
+    take: SEARCH_RESULT_LIMIT,
+    ...messageWithUser,
+  });
+
+  return messages.map((m) => {
+    const channel = channelById.get(m.channelId);
+    return {
+      message: serializeMessage(m),
+      channel: { id: m.channelId, name: channel?.name ?? null, type: channel?.type ?? "" },
+    };
+  });
+}
+
 export async function findMessageById(messageId: string) {
   return prisma.message.findUnique({ where: { id: messageId } });
 }
@@ -198,6 +241,7 @@ export async function createMessage(params: {
   content: string;
   parentMessageId?: string;
   attachment?: { url: string; fileType: "image" | "video" };
+  channel?: { workspaceId: string; type: string };
 }): Promise<SerializedMessage> {
   const message = await prisma.message.create({
     data: {
@@ -236,6 +280,18 @@ export async function createMessage(params: {
     // Prismaのエラーにはクエリ引数(メッセージ本文を含む)が含まれ得るため、
     // 生のエラーオブジェクトは出力せずメッセージIDのみ記録する
     console.error(`メンションの保存に失敗しました(messageId=${message.id})`);
+  }
+
+  // 通知配信(F-017)の失敗で、既に保存・配信済みの送信自体を失敗扱いにしない
+  try {
+    const channel = params.channel
+      ? { id: params.channelId, workspaceId: params.channel.workspaceId, type: params.channel.type }
+      : await prisma.channel.findUnique({ where: { id: params.channelId } });
+    if (channel) {
+      await notifyChannelActivity(channel, params.userId);
+    }
+  } catch {
+    console.error(`通知の配信に失敗しました(messageId=${message.id})`);
   }
 
   return serialized;

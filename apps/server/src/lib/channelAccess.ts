@@ -37,3 +37,20 @@ export async function getChannelAccess(
 
   return { ok: true, channel: { id: channel.id, workspaceId: channel.workspaceId, type: channel.type } };
 }
+
+/**
+ * ワークスペース内で、ユーザーがアクセス可能な全チャンネル(パブリックチャンネル全て、
+ * および自分がchannel_membersに存在するprivate/dmチャンネル)を返す。
+ * メッセージ検索(F-016)・未読/メンション件数集計(F-017)で共通利用する。
+ */
+export async function listAccessibleChannels(
+  workspaceId: string,
+  userId: string,
+): Promise<{ id: string; workspaceId: string; type: string; name: string | null }[]> {
+  return prisma.channel.findMany({
+    where: {
+      workspaceId,
+      OR: [{ type: "public" }, { members: { some: { userId } } }],
+    },
+  });
+}

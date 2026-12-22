@@ -2,7 +2,7 @@ import type { Server, Socket } from "socket.io";
 import { verifyAuthToken, type AuthTokenPayload } from "./lib/jwt.js";
 import { getChannelAccess } from "./lib/channelAccess.js";
 import { createMessage, validateMessageBody, validateReplyTarget } from "./lib/messages.js";
-import { channelRoom } from "./lib/socket.js";
+import { channelRoom, userRoom } from "./lib/socket.js";
 
 function emitError(socket: Socket, code: string, message: string) {
   socket.emit("error", { code, message });
@@ -28,6 +28,9 @@ export function registerSocketHandlers(io: Server) {
   });
 
   io.on("connection", (socket) => {
+    // 個人宛の通知(notification:new、F-017)を配信するためのルーム
+    socket.join(userRoom(getUser(socket).id));
+
     socket.on("channel:join", async (payload: { channelId?: unknown }) => {
       const channelId = String(payload?.channelId ?? "");
       const result = await getChannelAccess(getUser(socket).id, channelId);
@@ -60,6 +63,7 @@ export function registerSocketHandlers(io: Server) {
           userId: getUser(socket).id,
           content: body.content,
           attachment: body.attachment,
+          channel: { workspaceId: result.channel.workspaceId, type: result.channel.type },
         });
       },
     );
@@ -99,6 +103,7 @@ export function registerSocketHandlers(io: Server) {
           content: body.content,
           attachment: body.attachment,
           parentMessageId,
+          channel: { workspaceId: result.channel.workspaceId, type: result.channel.type },
         });
       },
     );

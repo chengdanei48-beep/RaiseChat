@@ -385,3 +385,139 @@ describe("DELETE /api/workspaces/:workspaceId/members/:userId", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("GET /api/workspaces/:workspaceId/unread", () => {
+  it("未読メッセージ件数を返す(自分の投稿は未読に数えない)", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "未読集計テスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+    const workspaceId = wsRes.body.workspace.id;
+
+    const chRes = await request(app)
+      .post(`/api/workspaces/${workspaceId}/channels`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "general", type: "public" });
+    const channelId = chRes.body.channel.id as string;
+
+    const { token: memberToken, userId: memberUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: { workspaceId, userId: memberUserId, role: "member" },
+    });
+
+    await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ content: "他人からのメッセージ" });
+
+    await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ content: "自分のメッセージ" });
+
+    const res = await request(app)
+      .get(`/api/workspaces/${workspaceId}/unread`)
+      .set("Authorization", `Bearer ${memberToken}`);
+
+    expect(res.status).toBe(200);
+    const badge = res.body.badges.find((b: { channelId: string }) => b.channelId === channelId);
+    expect(badge).toMatchObject({ channelId, unreadCount: 1, mentionCount: 0 });
+  });
+
+  it("既読化後は未読件数が0になる", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "既読後未読集計テスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+    const workspaceId = wsRes.body.workspace.id;
+
+    const chRes = await request(app)
+      .post(`/api/workspaces/${workspaceId}/channels`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "general", type: "public" });
+    const channelId = chRes.body.channel.id as string;
+
+    const { token: memberToken, userId: memberUserId } = await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: { workspaceId, userId: memberUserId, role: "member" },
+    });
+
+    await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ content: "既読化前のメッセージ" });
+
+    await request(app)
+      .post(`/api/channels/${channelId}/read`)
+      .set("Authorization", `Bearer ${memberToken}`);
+
+    const res = await request(app)
+      .get(`/api/workspaces/${workspaceId}/unread`)
+      .set("Authorization", `Bearer ${memberToken}`);
+
+    expect(res.status).toBe(200);
+    const badge = res.body.badges.find((b: { channelId: string }) => b.channelId === channelId);
+    expect(badge).toMatchObject({ channelId, unreadCount: 0, mentionCount: 0 });
+  });
+
+  it("メンション件数を返す", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "メンション集計テスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+    const workspaceId = wsRes.body.workspace.id;
+
+    const chRes = await request(app)
+      .post(`/api/workspaces/${workspaceId}/channels`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "general", type: "public" });
+    const channelId = chRes.body.channel.id as string;
+
+    const { token: memberToken, userId: memberUserId, username: memberUsername } =
+      await registerAndLogin();
+    await prisma.workspaceMember.create({
+      data: { workspaceId, userId: memberUserId, role: "member" },
+    });
+
+    await request(app)
+      .post(`/api/channels/${channelId}/messages`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ content: `@${memberUsername} こんにちは` });
+
+    const res = await request(app)
+      .get(`/api/workspaces/${workspaceId}/unread`)
+      .set("Authorization", `Bearer ${memberToken}`);
+
+    expect(res.status).toBe(200);
+    const badge = res.body.badges.find((b: { channelId: string }) => b.channelId === channelId);
+    expect(badge).toMatchObject({ channelId, mentionCount: 1 });
+  });
+
+  it("ワークスペースのメンバーでない場合は403", async () => {
+    const { token: ownerToken } = await registerAndLogin();
+    const wsRes = await request(app)
+      .post("/api/workspaces")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ name: "未読集計権限テスト" });
+    createdWorkspaceIds.push(wsRes.body.workspace.id);
+
+    const { token: outsiderToken } = await registerAndLogin();
+
+    const res = await request(app)
+      .get(`/api/workspaces/${wsRes.body.workspace.id}/unread`)
+      .set("Authorization", `Bearer ${outsiderToken}`);
+
+    expect(res.status).toBe(403);
+  });
+
+  it("未認証の場合は401", async () => {
+    const res = await request(app).get(`/api/workspaces/${randomUUID()}/unread`);
+    expect(res.status).toBe(401);
+  });
+});

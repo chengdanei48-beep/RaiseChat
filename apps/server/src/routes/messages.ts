@@ -60,6 +60,7 @@ messagesRouter.post("/", async (req: Request<{ channelId: string }>, res) => {
     userId: req.user!.id,
     content: body.content,
     attachment: body.attachment,
+    channel: req.channel,
   });
   res.status(201).json({ message });
 });
@@ -107,6 +108,7 @@ messagesRouter.post(
       content: body.content,
       attachment: body.attachment,
       parentMessageId: parentId,
+      channel: req.channel,
     });
     res.status(201).json({ message });
   },
