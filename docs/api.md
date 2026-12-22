@@ -232,8 +232,8 @@
 - レスポンス(200 既存を再利用 / 201 新規作成): `{ "channel": { "id": uuid, "workspaceId": uuid, "type": "dm", "partner": { "id": uuid, "username": string, "displayName": string } } }`
 - エラー:
   - `400`: `userId`が自分自身を指している
-  - `403`: 自分または相手が`workspaceId`のメンバーでない
-  - `404`: `userId`のユーザーが存在しない
+  - `403`: 自分が`workspaceId`のメンバーでない
+  - `404`: 相手(`userId`)が`workspaceId`のメンバーでない(ユーザー自体が存在しない場合も含む)
 
 ### GET /api/dm
 

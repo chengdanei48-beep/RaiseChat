@@ -10,7 +10,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "perf:rest": "node scripts/perf/rest.mjs",
+    "perf:socket": "node scripts/perf/socket.mjs"
   },
   "repository": {
     "type": "git",
@@ -25,6 +27,8 @@
   },
   "homepage": "https://github.com/chengdanei48-beep/RaiseChat#readme",
   "devDependencies": {
-    "@playwright/test": "^1.66.1"
+    "@playwright/test": "^1.66.1",
+    "autocannon": "^9.0.0",
+    "socket.io-client": "^4.8.4"
   }
 }
