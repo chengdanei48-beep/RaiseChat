@@ -9,6 +9,7 @@ import { messageActionsRouter } from "./routes/messageActions.js";
 import { invitationsRouter } from "./routes/invitations.js";
 import { channelsRouter } from "./routes/channels.js";
 import { attachmentsRouter } from "./routes/attachments.js";
+import { searchRouter } from "./routes/search.js";
 
 export function createApp() {
   const app = express();
@@ -29,6 +30,7 @@ export function createApp() {
   app.use("/api/dm", dmRouter);
   app.use("/api/invitations", invitationsRouter);
   app.use("/api/attachments", attachmentsRouter);
+  app.use("/api/search", searchRouter);
 
   return app;
 }

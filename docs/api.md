@@ -36,7 +36,9 @@
 | 8 | `GET /api/channels/:channelId/messages/:parentId/replies` | スレッド返信一覧取得 | [詳細](#get-apichannelschannelidmessagesparentidreplies) |
 | 8 | `POST /api/channels/:channelId/messages/:parentId/replies` | スレッド返信送信 | [詳細](#post-apichannelschannelidmessagesparentidreplies) |
 | 8b | `POST /api/attachments` | ファイル添付(Cloudinaryアップロード) | [詳細](#post-apiattachments) |
-| 9 | `GET /api/search` | メッセージ検索 | Phase 9で記載 |
+| 9 | `GET /api/search` | メッセージ検索 | [詳細](#get-apisearch) |
+| 9 | `POST /api/channels/:channelId/read` | チャンネルを既読化 | [詳細](#post-apichannelschannelidread) |
+| 9 | `GET /api/workspaces/:workspaceId/unread` | 未読・メンション件数一覧(初期表示用) | [詳細](#get-apiworkspacesworkspaceidunread) |
 
 ## Socket.ioイベント一覧(骨子)
 
@@ -49,7 +51,7 @@
 | 5 | `reaction:add` | server→client | リアクションの追加・削除をチャンネル内に配信([詳細](#socketioイベント詳細-phase-5)) |
 | 8 | `thread:reply:send` | client→server | スレッド返信を送信([詳細](#socketioイベント詳細-phase-8)) |
 | 8 | `thread:reply` | server→client | チャンネル内にスレッド返信を配信([詳細](#socketioイベント詳細-phase-8)) |
-| 9 | `notification:new` | server→client | メンション・未読通知を該当ユーザーに配信 |
+| 9 | `notification:new` | server→client | メンション・未読通知を該当ユーザーに配信([詳細](#socketioイベント詳細-phase-9)) |
 
 ## 共通仕様
 
@@ -457,3 +459,41 @@ Phase 3で定義した形式にフィールドを追加する。`GET/POST /api/c
 
 - `attachments`は常に配列で返す(現時点では1メッセージにつき0件または1件。`docs/database.md`の`attachments`テーブルは1対多のため、将来複数添付に対応する余地を残す)
 - `is_deleted=true`のメッセージは`content`と同様に`attachments`も空配列で返す
+
+---
+
+## Phase 9: メッセージ検索(F-016) + 通知(未読メッセージ・メンション)(F-017)
+
+### 未読・メンション集計の考え方
+
+- 「未読」は、自分以外のユーザーが投稿したメッセージのうち、自分がそのチャンネルを最後に既読化した日時(`channel_members.last_read_at`)より後に作成されたものの件数とする
+- パブリックチャンネルは、ワークスペースメンバーであれば`channel_members`に行が無くてもアクセスできる(Phase 3のチャンネル認可ミドルウェア参照)。そのため、まだ一度も既読化(`POST .../read`)を行っていないパブリックチャンネルでは`channel_members`の行が存在しないことがある。この場合は、`workspace_members.joined_at`(ワークスペース参加日時)を未読集計の起点として使う(private/dmはアクセスに`channel_members`の行を要するため、この代替は発生しない)
+- 「メンション」は、自分宛ての`mentions`(Phase 6)のうち、上記と同じ起点より後に作成されたものの件数とする
+
+### POST /api/channels/:channelId/read
+
+- 要認証・要チャンネル認可(Phase 3のチャンネル認可ミドルウェアと同じ基準)
+- 処理: リクエストユーザーの`channel_members`行の`last_read_at`を現在時刻で更新する。行が存在しない場合(主にパブリックチャンネルで未作成の場合)は新規作成する(この作成は既読追跡のみが目的で、認可には影響しない。認可はチャンネル種別に基づく既存の判定を変更しない)
+- 配信: Socket.ioの`notification:new`イベントで、リクエストユーザー自身の個人ルームへ`{ "channelId": string, "unreadCount": 0, "mentionCount": 0 }`を配信する(複数タブ・複数デバイスでの表示を揃えるため)
+- レスポンス(200): `{ "channelId": string, "lastReadAt": "ISO8601" }`
+- エラー: `404`(チャンネル不存在)、`403`(アクセス権なし)、`401`(未認証)
+
+### GET /api/workspaces/:workspaceId/unread
+
+- 要認証・要ワークスペースメンバー
+- 処理: リクエストユーザーがアクセス可能な(パブリック全て、および自分が`channel_members`に存在するprivate/dmの)全チャンネルについて、上記の集計方法で未読件数・メンション件数を算出する
+- レスポンス(200): `{ "badges": [{ "channelId": string, "unreadCount": number, "mentionCount": number }, ...] }`
+- エラー: `403`(ワークスペースメンバーでない)、`404`(ワークスペース不存在)、`401`(未認証)
+
+### GET /api/search
+
+- 要認証
+- クエリパラメータ: `workspaceId`(必須、uuid)、`q`(必須、検索キーワード、1〜200文字)
+- 処理: リクエストユーザーが`workspaceId`のワークスペースメンバーであることを確認した後、そのワークスペース内でリクエストユーザーがアクセス可能な(パブリック全て、および自分が`channel_members`に存在するprivate/dmの)チャンネル・DMのメッセージのうち、`content`に`q`を含む(大小文字区別なしの部分一致)ものを、新しい順に最大50件返す(削除済みメッセージは対象外)
+- レスポンス(200): `{ "results": [{ "message": Message, "channel": { "id": uuid, "name": "string | null", "type": "public" | "private" | "dm" } }, ...] }`
+- エラー: `400`(`workspaceId`または`q`のバリデーション)、`403`(ワークスペースメンバーでない)、`404`(ワークスペース不存在)、`401`(未認証)
+
+### Socket.ioイベント詳細(Phase 9)
+
+- `notification:new`(server→client): `{ "channelId": string, "unreadCount": number, "mentionCount": number }`。リクエストユーザー個人のルーム(サーバー内部でソケット接続時に自動的に参加させる)へ配信する
+- 配信タイミング: (1) チャンネルにメッセージが投稿された時、投稿者以外の受信対象ユーザー(パブリックチャンネルはワークスペースメンバー全員、それ以外は`channel_members`)それぞれへ、そのチャンネルの最新の未読・メンション件数を配信する。(2) `POST /api/channels/:channelId/read`で自分自身の既読化を行った時、ゼロ件のバッジを自分自身の個人ルームへ配信する(複数タブ対応)

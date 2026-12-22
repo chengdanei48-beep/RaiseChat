@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma.js";
+import { listAccessibleChannels } from "../lib/channelAccess.js";
+import { computeChannelBadge } from "../lib/notifications.js";
 import { isValidChannelName, isValidChannelType, isValidWorkspaceName } from "../lib/validation.js";
 import { authenticate } from "../middleware/auth.js";
 import { requireWorkspaceMember } from "../middleware/workspace.js";
@@ -202,4 +204,15 @@ workspacesRouter.get("/:workspaceId/channels", requireWorkspaceMember, async (re
       type: c.type,
     })),
   });
+});
+
+workspacesRouter.get("/:workspaceId/unread", requireWorkspaceMember, async (req, res) => {
+  const workspaceId = String(req.params.workspaceId);
+
+  const channels = await listAccessibleChannels(workspaceId, req.user!.id);
+  const badges = await Promise.all(
+    channels.map((channel) => computeChannelBadge(req.user!.id, channel)),
+  );
+
+  res.status(200).json({ badges });
 });
