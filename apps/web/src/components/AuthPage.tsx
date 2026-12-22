@@ -73,81 +73,90 @@ export default function AuthPage() {
 
   if (user && token) {
     return (
-      <main className="page" style={{ maxWidth: 560 }}>
-        <div className="stack" style={{ marginBottom: "1.5rem" }}>
-          <h1>ようこそ、{user.displayName} さん</h1>
-          <div>
+      <div className="app-shell">
+        <header className="app-header">
+          <div className="app-header-left">
+            <span className="brand" style={{ marginBottom: 0 }}>
+              RaiseChat
+            </span>
+            <h1>ようこそ、{user.displayName} さん</h1>
+          </div>
+          <div className="app-header-actions">
             <button onClick={() => setShowProfile((v) => !v)}>
               {showProfile ? "チャンネルに戻る" : "プロフィール設定"}
-            </button>{" "}
+            </button>
             <button onClick={handleLogout}>ログアウト</button>
           </div>
-        </div>
+        </header>
         {showProfile ? (
-          <ProfileSettings
-            token={token}
-            onUpdated={(profile) => setUser((prev) => (prev ? { ...prev, ...profile } : prev))}
-          />
+          <div className="app-body-centered">
+            <ProfileSettings
+              token={token}
+              onUpdated={(profile) => setUser((prev) => (prev ? { ...prev, ...profile } : prev))}
+            />
+          </div>
         ) : (
           <WorkspaceDashboard token={token} currentUserId={user.id} />
         )}
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="page">
-      <h1 style={{ marginBottom: "1.5rem" }}>RaiseChat</h1>
-      <div role="tablist" className="tabs">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "login"}
-          onClick={() => setMode("login")}
-        >
-          ログイン
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "register"}
-          onClick={() => setMode("register")}
-        >
-          新規登録
-        </button>
-      </div>
+    <main className="auth-shell">
+      <div className="auth-card">
+        <span className="brand">RaiseChat</span>
+        <div role="tablist" className="tabs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "login"}
+            onClick={() => setMode("login")}
+          >
+            ログイン
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "register"}
+            onClick={() => setMode("register")}
+          >
+            新規登録
+          </button>
+        </div>
 
-      <form onSubmit={handleSubmit} className="card">
-        <div className="field">
-          <label htmlFor="username">ユーザーID</label>
-          <input
-            id="username"
-            name="username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="password">パスワード</label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </div>
-        {error && (
-          <p role="alert" className="error-text">
-            {error}
-          </p>
-        )}
-        <button type="submit" disabled={isLoading}>
-          {mode === "login" ? "ログイン" : "登録してログイン"}
-        </button>
-      </form>
+        <form onSubmit={handleSubmit} className="card">
+          <div className="field">
+            <label htmlFor="username">ユーザーID</label>
+            <input
+              id="username"
+              name="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="password">パスワード</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </div>
+          {error && (
+            <p role="alert" className="error-text">
+              {error}
+            </p>
+          )}
+          <button type="submit" disabled={isLoading}>
+            {mode === "login" ? "ログイン" : "登録してログイン"}
+          </button>
+        </form>
+      </div>
     </main>
   );
 }

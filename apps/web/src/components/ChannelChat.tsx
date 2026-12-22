@@ -19,6 +19,7 @@ import {
   type Reaction,
 } from "@/lib/api";
 import { createSocket } from "@/lib/socket";
+import { getAvatarColor, getInitial } from "@/lib/avatar";
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "🎉"];
 
@@ -101,84 +102,96 @@ function MessageItem({
     }
   }
 
+  const { bg, fg } = getAvatarColor(message.displayName);
+
   if (message.isDeleted) {
     return (
-      <li>
-        <strong>{message.displayName}</strong> <em>このメッセージは削除されました</em>
+      <li className="message-row">
+        <span className="message-avatar" aria-hidden="true" style={{ background: bg, color: fg }}>
+          {getInitial(message.displayName)}
+        </span>
+        <div className="message-body">
+          <strong>{message.displayName}</strong> <em>このメッセージは削除されました</em>
+        </div>
       </li>
     );
   }
 
   return (
-    <li>
-      <strong>{message.displayName}</strong>{" "}
-      {isEditing ? (
-        <form onSubmit={handleEditSubmit} style={{ display: "inline" }}>
-          <input
-            aria-label="メッセージを編集"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <button type="submit">保存</button>
-          <button type="button" onClick={() => setIsEditing(false)}>
-            キャンセル
-          </button>
-        </form>
-      ) : (
-        <>
-          <ReactMarkdown components={MARKDOWN_COMPONENTS}>{message.content}</ReactMarkdown>
-          {message.isEdited && <em> (編集済み)</em>}
-        </>
-      )}
-      {message.attachments.map((attachment) =>
-        attachment.fileType === "image" ? (
-          <img
-            key={attachment.url}
-            src={attachment.url}
-            alt="添付画像"
-            className="message-attachment"
-          />
-        ) : (
-          <video key={attachment.url} src={attachment.url} controls className="message-attachment" />
-        ),
-      )}
-      {isOwn && !isEditing && (
-        <>
-          {" "}
-          <button
-            onClick={() => {
-              setDraft(message.content);
-              setIsEditing(true);
-            }}
-          >
-            編集
-          </button>
-          <button onClick={handleDelete}>削除</button>
-        </>
-      )}
-      <div>
-        {REACTION_EMOJIS.map((emoji) => {
-          const reaction = message.reactions.find((r) => r.emoji === emoji);
-          const count = reaction?.userIds.length ?? 0;
-          const reactedByMe = reaction?.userIds.includes(currentUserId) ?? false;
-          return (
-            <button
-              key={emoji}
-              onClick={() => handleReact(emoji)}
-              aria-pressed={reactedByMe}
-              style={{ fontWeight: reactedByMe ? "bold" : "normal" }}
-            >
-              {emoji} {count > 0 ? count : ""}
+    <li className="message-row">
+      <span className="message-avatar" aria-hidden="true" style={{ background: bg, color: fg }}>
+        {getInitial(message.displayName)}
+      </span>
+      <div className="message-body">
+        <strong>{message.displayName}</strong>{" "}
+        {isEditing ? (
+          <form onSubmit={handleEditSubmit} style={{ display: "inline" }}>
+            <input
+              aria-label="メッセージを編集"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <button type="submit">保存</button>
+            <button type="button" onClick={() => setIsEditing(false)}>
+              キャンセル
             </button>
-          );
-        })}
-      </div>
-      {onOpenThread && (
-        <div>
-          <button onClick={() => onOpenThread(message)}>スレッドで返信</button>
-          {message.replyCount > 0 && <span> 返信{message.replyCount}件</span>}
+          </form>
+        ) : (
+          <>
+            <ReactMarkdown components={MARKDOWN_COMPONENTS}>{message.content}</ReactMarkdown>
+            {message.isEdited && <em> (編集済み)</em>}
+          </>
+        )}
+        {message.attachments.map((attachment) =>
+          attachment.fileType === "image" ? (
+            <img
+              key={attachment.url}
+              src={attachment.url}
+              alt="添付画像"
+              className="message-attachment"
+            />
+          ) : (
+            <video key={attachment.url} src={attachment.url} controls className="message-attachment" />
+          ),
+        )}
+        {isOwn && !isEditing && (
+          <>
+            {" "}
+            <button
+              onClick={() => {
+                setDraft(message.content);
+                setIsEditing(true);
+              }}
+            >
+              編集
+            </button>
+            <button onClick={handleDelete}>削除</button>
+          </>
+        )}
+        <div className="reaction-row">
+          {REACTION_EMOJIS.map((emoji) => {
+            const reaction = message.reactions.find((r) => r.emoji === emoji);
+            const count = reaction?.userIds.length ?? 0;
+            const reactedByMe = reaction?.userIds.includes(currentUserId) ?? false;
+            return (
+              <button
+                key={emoji}
+                onClick={() => handleReact(emoji)}
+                aria-pressed={reactedByMe}
+                className="reaction-btn"
+              >
+                {emoji} {count > 0 ? count : ""}
+              </button>
+            );
+          })}
         </div>
-      )}
+        {onOpenThread && (
+          <div>
+            <button onClick={() => onOpenThread(message)}>スレッドで返信</button>
+            {message.replyCount > 0 && <span> 返信{message.replyCount}件</span>}
+          </div>
+        )}
+      </div>
     </li>
   );
 }
@@ -450,7 +463,7 @@ export default function ChannelChat({
 
   return (
     <section className="stack">
-      <h3 style={{ marginBottom: "0.5rem" }}># {channel.name}</h3>
+      <h3 className="chat-pane-title"># {channel.name}</h3>
 
       <div className="chat-with-thread">
         <div className="stack" style={{ flex: 1 }}>
@@ -469,14 +482,19 @@ export default function ChannelChat({
             ))}
           </ul>
 
-          <form onSubmit={handleSend} className="card">
-            <div className="field">
-              <label htmlFor="messageContent">メッセージ</label>
-              <input
-                id="messageContent"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-              />
+          <form onSubmit={handleSend} className="composer">
+            <div className="composer-row">
+              <div className="field" style={{ flex: 1 }}>
+                <label htmlFor="messageContent">メッセージ</label>
+                <input
+                  id="messageContent"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                />
+              </div>
+              <button type="submit" disabled={isUploading} className="composer-send-btn">
+                送信
+              </button>
             </div>
             <div className="field">
               <label htmlFor="messageAttachment">ファイルを添付(画像・動画、10MBまで)</label>
@@ -506,9 +524,6 @@ export default function ChannelChat({
                 {error}
               </p>
             )}
-            <button type="submit" disabled={isUploading}>
-              送信
-            </button>
           </form>
         </div>
 
@@ -546,14 +561,19 @@ export default function ChannelChat({
               ))}
             </ul>
 
-            <form onSubmit={handleSendReply} className="card">
-              <div className="field">
-                <label htmlFor="threadReplyContent">返信</label>
-                <input
-                  id="threadReplyContent"
-                  value={threadInput}
-                  onChange={(e) => setThreadInput(e.target.value)}
-                />
+            <form onSubmit={handleSendReply} className="composer">
+              <div className="composer-row">
+                <div className="field" style={{ flex: 1 }}>
+                  <label htmlFor="threadReplyContent">返信</label>
+                  <input
+                    id="threadReplyContent"
+                    value={threadInput}
+                    onChange={(e) => setThreadInput(e.target.value)}
+                  />
+                </div>
+                <button type="submit" disabled={isThreadUploading} className="composer-send-btn">
+                  返信を送信
+                </button>
               </div>
               <div className="field">
                 <label htmlFor="threadReplyAttachment">ファイルを添付(画像・動画、10MBまで)</label>
@@ -586,9 +606,6 @@ export default function ChannelChat({
                   </span>
                 )}
               </div>
-              <button type="submit" disabled={isThreadUploading}>
-                返信を送信
-              </button>
             </form>
           </aside>
         )}
