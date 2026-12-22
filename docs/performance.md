@@ -9,7 +9,9 @@
 - ローカル開発環境(APIサーバーのみ既定ポート4000で起動、DBはNeon無料枠)
 - スクリプト: `scripts/perf/rest.mjs`(REST、autocannon)・`scripts/perf/socket.mjs`(Socket.io)
 - 実行コマンド: `npm run perf:rest` / `npm run perf:socket`
-- 計測対象ごとに専用のテストユーザー・ワークスペース・チャンネルを作成して実施(`scripts/perf/setup.mjs`)
+- 計測対象ごとに専用のテストユーザー・ワークスペース・チャンネルを作成して実施(`scripts/perf/setup.mjs`)。
+  これらのテスト用データ(`perf_`で始まるユーザー名)は削除せず残る(ワークスペース削除APIが
+  存在しないため)。ローカル開発用DB以外(共有のステージング環境等)に向けて実行しないこと
 
 ## REST APIの応答時間
 

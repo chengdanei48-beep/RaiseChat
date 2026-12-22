@@ -8,7 +8,10 @@ const CONNECTION_COUNT = Number(process.env.PERF_SOCKET_CONNECTIONS ?? 100);
 function connectClient(apiUrl, token, channelId) {
   return new Promise((resolve, reject) => {
     const socket = io(apiUrl, { auth: { token }, transports: ["websocket"] });
-    const timeout = setTimeout(() => reject(new Error("connect timeout")), 10_000);
+    const timeout = setTimeout(() => {
+      socket.close();
+      reject(new Error("connect timeout"));
+    }, 10_000);
     socket.on("connect", () => {
       socket.emit("channel:join", { channelId });
       clearTimeout(timeout);
@@ -16,6 +19,7 @@ function connectClient(apiUrl, token, channelId) {
     });
     socket.on("connect_error", (err) => {
       clearTimeout(timeout);
+      socket.close();
       reject(err);
     });
   });
