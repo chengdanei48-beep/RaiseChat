@@ -115,7 +115,7 @@ User/Workspace/WorkspaceMember/Channel/ChannelMember/Message/Reaction/Mentionを
 | プライバシー | 登録制のワークスペース単位で利用し、全体公開はしない |
 | 対応環境 | ブラウザ(PC・モバイル対応) |
 | アクセシビリティ・多言語 | 対応不要 |
-| 運用・保守 | スクール提出後は運用を停止する想定 |
+| 運用・保守 | スクール提出後は運用を停止する想定。`master`ブランチへのマージで本番環境へ自動デプロイする(GitHub Flow、詳細は[デプロイ・リリース方針](deployment.md)、[P-001](proposals.md)) |
 
 ## 9. 技術スタック
 

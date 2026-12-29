@@ -108,3 +108,4 @@ CLAUDE.mdの開発フロー(Issue→専用ブランチ→PR)に従い、各フ�
 - `autocannon`/`k6`での性能確認、結果を`docs/performance.md`に記録
 - `docs/api.md`の最終レビュー(実装との差異がないか)
 - Vercel(フロントエンド)+ Render等(APIサーバー)+ Neon等(DB)へデプロイ、既定ポート・環境変数を確認
+- `master`マージ時の自動デプロイ・デプロイ後のヘルスチェック検証を構築する(詳細は[デプロイ・リリース方針](deployment.md))

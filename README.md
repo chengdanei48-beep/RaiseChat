@@ -56,6 +56,7 @@ Slack風のワークスペース/チャンネル型リアルタイムチャッ�
 | [docs/database.md](docs/database.md) | ER図・テーブル定義・認可方針 |
 | [docs/tech-stack.md](docs/tech-stack.md) | 技術スタックのバージョン・選定理由・組み合わせの整合性チェック結果 |
 | [docs/roadmap.md](docs/roadmap.md) | 実装のフェーズ計画・テスト方針・API仕様書作成タイミング・性能テスト・CI方針 |
+| [docs/deployment.md](docs/deployment.md) | デプロイ・リリース方針(GitHub Flow、自動デプロイの仕組み、セットアップ手順) |
 | [CLAUDE.md](CLAUDE.md) | 開発フロー・ポート規約などの開発ルール |
 
 ## 画面
