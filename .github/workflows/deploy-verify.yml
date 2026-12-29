@@ -1,0 +1,34 @@
+name: Deploy Verify
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    name: smoke test (production)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for Vercel/Render auto-deploy to finish
+        run: sleep 60
+
+      - name: Health check (web)
+        run: |
+          if [ -z "$PRODUCTION_WEB_URL" ]; then
+            echo "PRODUCTION_WEB_URL is not set yet (Vercel未連携). skipping."
+            exit 0
+          fi
+          curl -fsS --retry 5 --retry-delay 15 --retry-connrefused "$PRODUCTION_WEB_URL" > /dev/null
+        env:
+          PRODUCTION_WEB_URL: ${{ secrets.PRODUCTION_WEB_URL }}
+
+      - name: Health check (API server)
+        run: |
+          if [ -z "$PRODUCTION_API_URL" ]; then
+            echo "PRODUCTION_API_URL is not set yet (Render未連携). skipping."
+            exit 0
+          fi
+          curl -fsS --retry 5 --retry-delay 15 --retry-connrefused "$PRODUCTION_API_URL/health" > /dev/null
+        env:
+          PRODUCTION_API_URL: ${{ secrets.PRODUCTION_API_URL }}
