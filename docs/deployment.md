@@ -42,14 +42,14 @@ Vercel・RenderはいずれもGitHubリポジトリと連携するだけで、�
 
 ## 4. セットアップ手順(ユーザー側で実施が必要な作業)
 
-以下はアカウント作成・外部サービスの管理画面上の操作であり、Claude Codeでは代行できないため、ユーザー自身が行う。
+以下はアカウント作成・外部サービスの管理画面上の操作であり、Claude Codeでは代行できないため、ユーザー自身が行う。依存関係があるため、**Neon→Render→Vercelの順**で進める(DBが無いとAPIサーバーが起動できず、APIサーバーが無いとフロントエンドの疎通確認ができないため)。
 
-1. **Vercel**: アカウント作成 → `apps/web`をルートとしてプロジェクト作成 → GitHubリポジトリ連携 → Production Branchを`master`に設定 → 環境変数(APIサーバーのURL等)を設定
-2. **Render**: アカウント作成 → `apps/server`をルートとしてWeb Service作成 → GitHubリポジトリ連携 → Auto-Deployを有効化・対象ブランチを`master`に設定 → 環境変数(JWTシークレット・DB接続文字列・Cloudinary APIキー等、`.env.example`参照)を設定
-3. **Neon**: アカウント作成 → PostgreSQLプロジェクト作成 → 接続文字列をRenderの環境変数に設定 → `npx prisma migrate deploy`を本番DBに対して実行
+1. **Neon(DB)**: アカウント作成 → PostgreSQLプロジェクト作成 → 接続文字列(Connection string)を控える
+2. **Render(APIサーバー)**: アカウント作成 → `apps/server`をルートとしてWeb Service作成 → GitHubリポジトリ連携 → Auto-Deployを有効化・対象ブランチを`master`に設定 → 環境変数(`DATABASE_URL`に手順1の接続文字列、JWTシークレット、Cloudinary APIキー等、`apps/server/.env.example`参照)を設定 → 初回デプロイ後、本番DBに対して`npx prisma migrate deploy`を実行 → 発行されたURLの`/health`で正常応答を確認
+3. **Vercel(フロントエンド)**: アカウント作成 → `apps/web`をルートとしてプロジェクト作成 → GitHubリポジトリ連携 → Production Branchを`master`に設定 → 環境変数(手順2で発行されたAPIサーバーのURL等、`apps/web/.env.example`参照)を設定 → 初回デプロイ後、ログイン等の疎通確認
 4. **GitHubリポジトリのSecrets**: `Settings > Secrets and variables > Actions`で以下を追加
-   - `PRODUCTION_WEB_URL`(例: `https://raisechat.vercel.app`)
-   - `PRODUCTION_API_URL`(例: `https://raisechat-api.onrender.com`)
+   - `PRODUCTION_WEB_URL`(手順3で発行されたURL。例: `https://raisechat.vercel.app`)
+   - `PRODUCTION_API_URL`(手順2で発行されたURL。例: `https://raisechat-api.onrender.com`)
 
 JWTシークレット・DB接続文字列・Cloudinary APIキーは、GitHubのSecretsやコミットには含めず、Vercel/Renderそれぞれの環境変数設定機能で直接設定する([CLAUDE.md](../CLAUDE.md)の方針通り)。
 
