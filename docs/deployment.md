@@ -14,6 +14,15 @@
 
 検証環境(staging)を別に設ける「2段構え」(後述)は採用しない。`master`へのマージ = 本番反映、という1段構えである。
 
+## 1-1. 本番URL(2026-12-30 稼働開始)
+
+| サービス | URL |
+|---|---|
+| フロントエンド(Vercel) | https://raise-chat-5zny-irrowadri-mouchi1.vercel.app |
+| APIサーバー(Render) | https://raisechat-ky0p.onrender.com(ヘルスチェック: `/health`) |
+
+ログイン/新規登録→ワークスペース作成までの疎通確認済み。GitHub Secretsの`PRODUCTION_WEB_URL`/`PRODUCTION_API_URL`にも同じURLを設定済みで、`master`マージ後に[deploy-verify.yml](../.github/workflows/deploy-verify.yml)が自動でヘルスチェックを行う。
+
 ## 2. 環境構成
 
 | 環境 | ブランチ | デプロイ先 |
